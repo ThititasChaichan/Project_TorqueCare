@@ -1,232 +1,121 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../moto_provider.dart';
+import '../theme/app_theme.dart';
 import 'addPaperNoti.dart';
 import 'addServiceNoti.dart';
+import 'widget.dart';
 
-class HistoryScreen extends StatefulWidget {
+class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key});
 
   @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
-}
-
-class _HistoryScreenState extends State<HistoryScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late List<Animation<Offset>> _animations;
-  late Animation<double> _fabAnimation;
-
-  bool _isMenuOpen = false;
-
-  final List<Map<String, dynamic>> _menuItems = [
-    {"icon": Icons.settings, "text": "Settings"},
-    {"icon": Icons.favorite, "text": "Favorites"},
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 400),
-      vsync: this,
-    );
-
-    _fabAnimation = Tween<double>(
-      begin: 0,
-      end: 1,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-
-    _animations = List.generate(_menuItems.length, (index) {
-      final start = 0.1 * index;
-      final end = start + 0.6;
-      return Tween<Offset>(
-        begin: const Offset(0, 1.5),
-        end: const Offset(0, 0),
-      ).animate(
-        CurvedAnimation(
-          parent: _controller,
-          curve: Interval(start, end, curve: Curves.easeOutBack),
-        ),
-      );
-    });
-  }
-
-  void _toggleMenu() {
-    if (_isMenuOpen) {
-      _controller.reverse();
-      setState(() => _isMenuOpen = false);
-    } else {
-      _controller.forward();
-      setState(() => _isMenuOpen = true);
-    }
-  }
-
-  Widget _buildMenuItem(IconData icon, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.black, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.15),
-            blurRadius: 6,
-            offset: const Offset(2, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 22, color: Colors.black87),
-          const SizedBox(width: 8),
-          Text(
-            text,
-            style: const TextStyle(fontSize: 16, color: Colors.black87),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
+    final moto = context.watch<MotoProvider>().selectedMoto;
+    final String motoId = moto?['id'] ?? '';
+    final String motoLabel = moto != null
+        ? '${moto['brand'] ?? ''} ${moto['model'] ?? ''}'.trim()
+        : '';
+
+    final List<Map<String, dynamic>> menuItems = [
+      {"icon": Icons.description_rounded, "text": "เอกสาร"},
+      {"icon": Icons.build_rounded, "text": "งานบริการ"},
+    ];
+
     return Scaffold(
+      backgroundColor: colors.background,
       body: Stack(
         children: [
           // เนื้อหาหลัก
-          Align(
-            alignment: Alignment.topCenter,
+          Center(
             child: Padding(
-              padding: const EdgeInsets.only(top: 20),
+              padding: const EdgeInsets.all(24),
               child: Container(
-                width: 400,
-                height: 500,
+                width: double.infinity,
+                constraints: const BoxConstraints(maxWidth: 400),
+                padding: const EdgeInsets.all(32),
                 decoration: BoxDecoration(
-                  color: const Color.fromARGB(255, 51, 255, 0),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.black, width: 2),
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.grey.shade200),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.04),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
-                padding: const EdgeInsets.all(16),
-                child: const Text(
-                  'History Screen',
-                  style: TextStyle(fontSize: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        color: colors.primary.withOpacity(0.1),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.history_rounded,
+                        size: 32,
+                        color: colors.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'ประวัติการบำรุงรักษา',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'บันทึกและประวัติการซ่อมบำรุงย้อนหลังของรถคุณ\n(กำลังพัฒนา)',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey.shade600,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
 
-          // Overlay + Blur
-          if (_isMenuOpen)
-            GestureDetector(
-              onTap: _toggleMenu,
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: Container(color: Colors.black.withOpacity(0.3)),
-              ),
-            ),
-
-          // เมนูปุ่ม (อยู่เหนือ FAB)
-          if (_isMenuOpen)
-            Positioned(
-              right: 16,
-              bottom: 100, // วางเมนูเหนือ FAB
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(_menuItems.length, (index) {
-                  final item = _menuItems[index];
-                  return SlideTransition(
-                    position: _animations[index],
-                    child: Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: 12,
-                      ), // เว้นแต่ละปุ่ม
-                      child: GestureDetector(
-                        onTap: () {
-                          _toggleMenu();
-
-                          // 👉 เลือกหน้าใหม่ตาม index
-                          Widget page;
-                          switch (index) {
-                            case 0:
-                              page = const DummyPage(
-                                title: "Service Notification",
-                              );
-                              break;
-                            case 1:
-                              page = const DummyPage(
-                                title: "Paper Notification",
-                              );
-                              break;
-                            default:
-                              page = const DummyPage(title: "Unknown");
-                          }
-
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => page),
-                          );
-                        },
-                        child: _buildMenuItem(item["icon"], item["text"]),
+          Positioned.fill(
+            child: ExpandableFab(
+              menuItems: menuItems,
+              onItemSelected: (index) {
+                if (index == 0) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AddPaperNotificationScreen(
+                        motoId: motoId,
+                        motoLabel: motoLabel,
                       ),
                     ),
                   );
-                }),
-              ),
-            ),
-          // FAB fixed
-          Positioned(
-            right: 16,
-            bottom: 40,
-            child: AnimatedBuilder(
-              animation: _fabAnimation,
-              builder: (_, child) {
-                return Transform.rotate(
-                  angle: _fabAnimation.value * (15.708 / 4),
-                  child: child,
-                );
+                } else {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AddServiceNotificationScreen(
+                        motoId: motoId,
+                        motoLabel: motoLabel,
+                      ),
+                    ),
+                  );
+                }
               },
-              child: FloatingActionButton(
-                onPressed: _toggleMenu,
-                backgroundColor: Colors.pinkAccent,
-                foregroundColor: Colors.white,
-                elevation: 6,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30),
-                  side: const BorderSide(color: Colors.black, width: 2),
-                ),
-                child: const Icon(Icons.add, size: 28),
-              ),
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class DummyPage extends StatelessWidget {
-  final String title;
-  const DummyPage({super.key, required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Text(
-          "ขออภัย เกิดข้อผิดพลาด ($title)",
-          style: const TextStyle(fontSize: 22),
-        ),
       ),
     );
   }

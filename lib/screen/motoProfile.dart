@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
 import 'package:moto/moto_provider.dart';
+import '../theme/app_theme.dart';
 
 void main() {
   runApp(const Motoprofile());
@@ -58,16 +59,20 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context,) {
+  Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
+
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(
         title: const Text(
           'ข้อมูลจักรยานยนต์ของฉัน',
           style: TextStyle(fontWeight: FontWeight.w500),
         ),
+        backgroundColor: colors.appBarBg,
+        foregroundColor: Colors.white,
         centerTitle: true,
         elevation: 1,
-
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_rounded),
           onPressed: () => Navigator.pop(context),
@@ -102,10 +107,10 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: ListTile(
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.motorcycle,
                       size: 32,
-                      color: Colors.teal,
+                      color: colors.primary,
                     ),
                     title: Text(
                       moto['brand'] ?? 'ไม่ทราบยี่ห้อ',
@@ -131,10 +136,10 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
                     trailing: Container(
                       padding: const EdgeInsets.only(left: 20.0),
                       child: IconButton(
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.edit_rounded,
                           size: 28,
-                          color: Color.fromARGB(255, 252, 87, 75),
+                          color: colors.primary,
                         ),
                         onPressed: () {
                           context.read<MotoProvider>().setMoto(moto);
@@ -159,6 +164,12 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
       ),
 
       floatingActionButton: FloatingActionButton(
+        backgroundColor: colors.primary,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
         onPressed: () async {
           final result = await Navigator.push<Map<String, dynamic>>(
             context,

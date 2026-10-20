@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:moto/screen/splash.dart';
+import 'theme/app_theme.dart';
 import 'moto_provider.dart';
 import 'auth_provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -19,16 +20,7 @@ void main() async {
   await Firebase.initializeApp();
   await NotificationService().init();
 
-  runApp(
-    // 2. นำ MultiProvider กลับมาครอบแอปไว้
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => MotoProvider()),
-        ChangeNotifierProvider(create: (_) => AuthProvider()),
-      ],
-      child: const MyApp(),
-    ),
-  );
+  runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
@@ -36,14 +28,23 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Moto App',
-      theme: ThemeData(
-        primarySwatch: Colors.teal,
-        scaffoldBackgroundColor: Colors.grey[100],
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider(create: (_) => MotoProvider()),
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+      ],
+      child: Consumer<ThemeProvider>(
+        builder: (context, themeProvider, child) {
+          return MaterialApp(
+            title: 'Moto App',
+            debugShowCheckedModeBanner: false,
+            theme: themeProvider.themeData,
+            // 3. ใช้ AuthGate เป็นประตูด่านแรกแทนการเปิดหน้า MotoProfilePage ตรงๆ
+            home: const AuthGate(),
+          );
+        },
       ),
-      // 3. ใช้ AuthGate เป็นประตูด่านแรกแทนการเปิดหน้า MotoProfilePage ตรงๆ
-      home: const AuthGate(),
     );
   }
 }

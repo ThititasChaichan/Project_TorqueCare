@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../moto_provider.dart';
 import '../notification_service.dart';
+import '../theme/app_theme.dart';
 import 'uiverse_loader.dart';
 import 'addPaperNoti.dart';
 import 'addServiceNoti.dart';
@@ -24,8 +25,8 @@ class NotificationScreen extends StatefulWidget {
 
 class _NotificationScreenState extends State<NotificationScreen> {
   final List<Map<String, dynamic>> _menuItems = const [
-    {"icon": Icons.edit_document, "text": "Paper"},
-    {"icon": Icons.construction_rounded, "text": "Service"},
+    {"icon": Icons.description_rounded, "text": "แจ้งเตือนเอกสาร"},
+    {"icon": Icons.construction_rounded, "text": "แจ้งเตือนงานบริการ"},
   ];
 
   List<Map<String, dynamic>> _notifications = [];
@@ -69,6 +70,16 @@ class _NotificationScreenState extends State<NotificationScreen> {
       final List<String> motoIds = motosQuery.docs
           .map((doc) => doc.id)
           .toList();
+
+      final Map<String, String> motoLabelMap = {};
+      for (var doc in motosQuery.docs) {
+        final d = doc.data();
+        final brand = (d['brand'] ?? '').toString().trim();
+        final model = (d['model'] ?? '').toString().trim();
+        final plate = (d['plate'] ?? '').toString().trim();
+        final labelParts = [brand, model].where((s) => s.isNotEmpty).join(' ');
+        motoLabelMap[doc.id] = plate.isNotEmpty ? '$labelParts ($plate)' : labelParts;
+      }
 
       List<Future<QuerySnapshot>> fetchTasks = [];
       List<Map<String, String>> taskMetadatas = [];
@@ -117,11 +128,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
           data['docId'] = doc.id;
           data['type'] = metadata['type'];
           data['category'] = metadata['category'];
-          data['motoId'] = metadata['motoId'];
+          final mId = metadata['motoId'] ?? '';
+          data['motoId'] = mId;
+          data['motoLabel'] = mId.isNotEmpty ? (motoLabelMap[mId] ?? '') : '';
 
-          if (metadata['motoId']!.isNotEmpty) {
+          if (mId.isNotEmpty) {
             data['docPath'] =
-                'users/$uid/motos/${metadata['motoId']}/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
+                'users/$uid/motos/$mId/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
           } else {
             data['docPath'] =
                 'users/$uid/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
@@ -139,10 +152,24 @@ class _NotificationScreenState extends State<NotificationScreen> {
         return tA.compareTo(tB);
       });
 
+      // ป้องกันการแสดงผลซ้ำซ้อน: เอกสารชนิดเดียวกันของรถคันเดียวกัน มีได้เพียง 1 รายการ
       final Map<String, Map<String, dynamic>> dedupMap = {};
       for (var data in tempList) {
-        final key = '${data['category']}_${data['type']}';
-        dedupMap[key] = data;
+        final key = '${data['motoId']}_${data['category']}_${data['type']}';
+        if (!dedupMap.containsKey(key)) {
+          dedupMap[key] = data;
+        } else {
+          // ถ้ามีซ้ำซ้อน เลือกเก็บอันที่มีการอัปเดตล่าสุด
+          final existing = dedupMap[key]!;
+          final Timestamp? existingTs =
+              (existing['updatedAt'] ?? existing['createdAt']) as Timestamp?;
+          final Timestamp? currentTs =
+              (data['updatedAt'] ?? data['createdAt']) as Timestamp?;
+          if (currentTs != null &&
+              (existingTs == null || currentTs.compareTo(existingTs) > 0)) {
+            dedupMap[key] = data;
+          }
+        }
       }
       tempList = dedupMap.values.toList();
 
@@ -325,15 +352,20 @@ class _NotificationScreenState extends State<NotificationScreen> {
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: category == 'บริการ'
-              ? const Color(0xFF0057A8)
-              : const Color(0xFF007A35),
+              ? context.read<ThemeProvider>().colors.serviceBadge
+              : context.read<ThemeProvider>().colors.docBadge,
           child: Icon(categoryIcon, color: Colors.white),
         ),
         title: Text(
           type,
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
-        subtitle: Text(category),
+        subtitle: Text(
+          (data['motoLabel'] != null &&
+                  (data['motoLabel'] as String).isNotEmpty)
+              ? '$category • ${data['motoLabel']}'
+              : category,
+        ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -367,8 +399,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
+
     return Scaffold(
-      // appBar: AppBar(title: const Text('แจ้งเตือน')),
+      backgroundColor: colors.background,
       body: Stack(
         children: [
           Positioned.fill(
@@ -384,51 +418,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
                     },
                   ),
           ),
-          ExpandableFab(
-            menuItems: _menuItems,
-            onItemSelected: (index) => _handleMenuSelected(context, index),
-          ),
-          // เอาปุ่มนี้ไปแปะไว้ตรงไหนก็ได้ในหน้าแอป (เช่น ใน AppBar หรือ FloatingActionButton)
-          ElevatedButton(
-            onPressed: () async {
-              final plugin = FlutterLocalNotificationsPlugin();
-              const details = NotificationDetails(
-                android: AndroidNotificationDetails(
-                  'moto_test_channel',
-                  'Test Channel',
-                  importance: Importance.max,
-                  priority: Priority.high,
-                ),
-              );
-
-              try {
-                // เทส 1: สั่งเด้งทันที! (ใช้ Named Parameters ทั้งหมด)
-                await plugin.show(
-                  id: 888,
-                  title: 'เทส 1: แจ้งเตือนทันที',
-                  body: 'ถ้านี่เด้ง แปลว่าสิทธิ์แจ้งเตือนผ่านแล้ว!',
-                  notificationDetails: details,
-                );
-                print('ยิงเทส 1 ทันทีแล้ว!');
-
-                // เทส 2: ตั้งเวลา 1 นาทีแบบดิบๆ (ใช้ Named Parameters ทั้งหมด)
-                // เทส 2: ตั้งเวลา 10 วินาที
-                await plugin.zonedSchedule(
-                  id: 999,
-                  title: 'เทส 2: มาแล้วเว้ยย!',
-                  body: 'รอแค่ 10 วินาทีก็เด้งแล้ว',
-                  scheduledDate: tz.TZDateTime.now(
-                    tz.local,
-                  ).add(const Duration(seconds: 10)),
-                  notificationDetails: details,
-                  androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-                );
-                print('ยิงเทส 2 ล่วงหน้า 10 วินาทีแล้ว! (รอจับเวลา)');
-              } catch (e) {
-                print('พังครับ! Error: $e');
-              }
-            },
-            child: const Text('ทดสอบขั้นเด็ดขาด'),
+          Positioned.fill(
+            child: ExpandableFab(
+              menuItems: _menuItems,
+              onItemSelected: (index) => _handleMenuSelected(context, index),
+            ),
           ),
         ],
       ),

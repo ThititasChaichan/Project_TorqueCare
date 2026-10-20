@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../moto_provider.dart';
 import '../notification_service.dart';
+import '../theme/app_theme.dart';
 import 'uiverse_loader.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -155,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
     final moto = context.watch<MotoProvider>().selectedMoto;
     final screenWidth = MediaQuery.of(context).size.width;
 
@@ -201,18 +203,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.motorcycle,
                           size: 20,
-                          color: Color(0xFF830000),
+                          color: colors.primary,
                         ),
                         const SizedBox(width: 8),
                         Text(
                           '${moto['brand'] ?? ''} ${moto['model'] ?? ''} | ${moto['plate'] ?? ''}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
-                            color: Color(0xFF830000),
+                            color: colors.primary,
                           ),
                         ),
                       ],
@@ -224,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _buildSectionHeader(
                     'เอกสาร',
                     Icons.description,
-                    const Color(0xFF007A35),
+                    colors.docBadge,
                   ),
                   ...docs.map((d) => _buildCheckItem(d)),
                   const SizedBox(height: 16),
@@ -235,7 +237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _buildSectionHeader(
                     'บริการ',
                     Icons.construction_rounded,
-                    const Color(0xFF0057A8),
+                    colors.serviceBadge,
                   ),
                   ...services.map((d) => _buildCheckItem(d)),
                 ],
@@ -295,7 +297,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final isDoc = category == 'เอกสาร';
-    final color = isDoc ? const Color(0xFF007A35) : const Color(0xFF0057A8);
+    final colors = context.read<ThemeProvider>().colors;
+    final color = isDoc ? colors.docBadge : colors.serviceBadge;
 
     final categoryList = _notifications
         .where((n) => n['category'] == category)
@@ -619,6 +622,7 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
     final type = widget.data['type'] ?? '';
     final screenHeight = MediaQuery.of(context).size.height;
 
@@ -659,8 +663,8 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                                 ? Icons.description
                                 : Icons.construction_rounded,
                             color: _isDoc
-                                ? const Color(0xFF007A35)
-                                : const Color(0xFF0057A8),
+                                ? colors.docBadge
+                                : colors.serviceBadge,
                           ),
                           const SizedBox(width: 8),
                           Text(
@@ -680,11 +684,10 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color:
-                            (_isDoc
-                                    ? const Color(0xFF007A35)
-                                    : const Color(0xFF0057A8))
-                                .withOpacity(0.08),
+                        color: (_isDoc
+                                ? context.read<ThemeProvider>().colors.docBadge
+                                : context.read<ThemeProvider>().colors.serviceBadge)
+                            .withOpacity(0.08),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(
@@ -694,8 +697,8 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: _isDoc
-                                  ? const Color(0xFF007A35)
-                                  : const Color(0xFF0057A8),
+                                  ? context.read<ThemeProvider>().colors.docBadge
+                                  : context.read<ThemeProvider>().colors.serviceBadge,
                             ),
                           ),
                         ],
@@ -793,7 +796,7 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                                       border: Border.all(
                                         color: _nextExpiryDate == null
                                             ? Colors.grey[300]!
-                                            : const Color(0xFF007A35),
+                                            : colors.docBadge,
                                       ),
                                     ),
                                     child: Row(
@@ -803,7 +806,7 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                                           size: 18,
                                           color: _nextExpiryDate == null
                                               ? Colors.grey
-                                              : const Color(0xFF007A35),
+                                              : colors.docBadge,
                                         ),
                                         const SizedBox(width: 10),
                                         Text(
@@ -833,7 +836,7 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                                   children: [
                                     Checkbox(
                                       value: _setNextRound,
-                                      activeColor: const Color(0xFF0057A8),
+                                      activeColor: colors.primary,
                                       onChanged: (v) => setState(
                                         () => _setNextRound = v ?? false,
                                       ),
@@ -905,7 +908,7 @@ class _TickBottomSheetState extends State<_TickBottomSheet>
                                 child: ElevatedButton(
                                   onPressed: _isSaving ? null : _save,
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF830000),
+                                    backgroundColor: colors.primary,
                                     foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 16,

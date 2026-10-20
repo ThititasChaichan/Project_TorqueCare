@@ -8,6 +8,7 @@ import 'package:moto/screen/event.dart';
 import 'package:moto/screen/report.dart';
 import 'package:provider/provider.dart';
 import '../moto_provider.dart';
+import '../theme/app_theme.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -33,6 +34,7 @@ PreferredSizeWidget buildCustomAppBar({
   final screenHeight = MediaQuery.of(context).size.height;
   final screenWidth = MediaQuery.of(context).size.width;
   final moto = context.watch<MotoProvider>().selectedMoto;
+  final colors = context.watch<ThemeProvider>().colors;
   Map<String, dynamic>? motoData;
   Future<List<Map<String, dynamic>>> fetchMotoData() async {
     final user = FirebaseAuth.instance.currentUser;
@@ -48,7 +50,7 @@ PreferredSizeWidget buildCustomAppBar({
     preferredSize: Size.fromHeight(screenHeight * 0.188),
     child: AppBar(
       automaticallyImplyLeading: false,
-      backgroundColor: const Color.fromARGB(255, 131, 0, 0),
+      backgroundColor: colors.appBarBg,
       flexibleSpace: SafeArea(
         child: SingleChildScrollView(
           physics: const NeverScrollableScrollPhysics(),
@@ -165,7 +167,7 @@ PreferredSizeWidget buildCustomAppBar({
                         ),
                         icon: Icon(
                           Icons.keyboard_arrow_down_rounded,
-                          color: const Color.fromARGB(255, 255, 0, 0),
+                          color: colors.primary,
                           size: screenWidth * 0.1,
                         ),
                         onPressed: () async {
@@ -274,9 +276,8 @@ PreferredSizeWidget buildCustomAppBar({
                                                   height: 48,
                                                   decoration: BoxDecoration(
                                                     color: isSelected
-                                                        ? const Color(
-                                                            0xFF830000,
-                                                          ).withOpacity(0.08)
+                                                        ? colors.primary
+                                                            .withOpacity(0.08)
                                                         : Colors.grey[100],
                                                     borderRadius:
                                                         BorderRadius.circular(
@@ -298,9 +299,9 @@ PreferredSizeWidget buildCustomAppBar({
                                                       ? SvgPicture.asset(
                                                           'assets/moto_logo/suzuki.svg',
                                                         )
-                                                      : const Icon(
+                                                      : Icon(
                                                           Icons.motorcycle,
-                                                          color: Colors.teal,
+                                                          color: colors.primary,
                                                         ),
                                                 ),
                                                 title: Text(
@@ -308,9 +309,7 @@ PreferredSizeWidget buildCustomAppBar({
                                                   style: TextStyle(
                                                     fontWeight: FontWeight.bold,
                                                     color: isSelected
-                                                        ? const Color(
-                                                            0xFF830000,
-                                                          )
+                                                        ? colors.primary
                                                         : Colors.black87,
                                                   ),
                                                 ),
@@ -322,11 +321,9 @@ PreferredSizeWidget buildCustomAppBar({
                                                   ),
                                                 ),
                                                 trailing: isSelected
-                                                    ? const Icon(
+                                                    ? Icon(
                                                         Icons.check_circle,
-                                                        color: Color(
-                                                          0xFF830000,
-                                                        ),
+                                                        color: colors.primary,
                                                       )
                                                     : null,
                                                 onTap: () {
@@ -381,9 +378,11 @@ PreferredSizeWidget buildCustomAppBar({
 
 BottomAppBar bottomNavigationBar(BuildContext context, int activeIndex) {
   final screenHeight = MediaQuery.of(context).size.height;
+  final colors = context.watch<ThemeProvider>().colors;
 
   return BottomAppBar(
-    color: const Color.fromARGB(255, 0, 26, 255),
+    color: colors.bottomBarBg,
+    elevation: 8,
     child: SizedBox(
       height: screenHeight * 0.09, // responsive height
       child: Stack(
@@ -507,6 +506,7 @@ class _AnimatedBarState extends State<AnimatedBar>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
+        final colors = context.watch<ThemeProvider>().colors;
         return Align(
           alignment: Alignment(_alignX.value, 1.0),
           child: Container(
@@ -514,13 +514,13 @@ class _AnimatedBarState extends State<AnimatedBar>
             height: screenHeight * 0.008,
             margin: EdgeInsets.only(bottom: screenHeight * 0.005),
             decoration: BoxDecoration(
-              color: const Color.fromARGB(255, 31, 2, 158),
+              color: colors.animatedBar,
               borderRadius: BorderRadius.circular(screenWidth * 0.03),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.2),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
+                  color: colors.accentGlow.withOpacity(0.45),
+                  blurRadius: 6,
+                  offset: const Offset(0, 1),
                 ),
               ],
             ),
@@ -542,6 +542,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
+    final colors = context.watch<ThemeProvider>().colors;
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -551,7 +552,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           0,
           Icons.house_rounded,
           Icons.home_rounded,
-          Colors.white,
+          0 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -559,7 +560,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           1,
           Icons.notifications_active_rounded,
           Icons.notifications_rounded,
-          Colors.white,
+          1 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -567,7 +568,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           2,
           Icons.menu_book_rounded,
           Icons.book_rounded,
-          Colors.white,
+          2 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -575,7 +576,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           3,
           Icons.stacked_line_chart_rounded,
           Icons.show_chart_rounded,
-          Colors.white,
+          3 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -583,7 +584,7 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           4,
           Icons.bookmarks_rounded,
           Icons.bookmark_rounded,
-          Colors.white,
+          4 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
           screenWidth,
         ),
       ],
@@ -599,8 +600,8 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
     double screenWidth,
   ) {
     bool isActive = index == widget.activeIndex;
-    final double sizeActive = screenWidth * 0.07;
-    final double sizeInactive = screenWidth * 0.065;
+    final double sizeActive = screenWidth * 0.06;
+    final double sizeInactive = screenWidth * 0.055;
 
     return IconButton(
       onPressed: () {

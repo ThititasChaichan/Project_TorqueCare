@@ -1,6 +1,6 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../theme/app_theme.dart';
 import 'addEvent.dart';
 import 'package:moto/moto_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -90,6 +90,7 @@ class _EventScreenState extends State<EventScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
     return Scaffold(
       body: Stack(
         children: [
@@ -174,35 +175,16 @@ class _EventScreenState extends State<EventScreen> {
                   ),
                 );
               },
-              backgroundColor: Colors.pinkAccent,
+              backgroundColor: colors.primary,
               foregroundColor: Colors.white,
-              elevation: 6,
+              elevation: 4,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(30),
-                side: const BorderSide(color: Colors.black, width: 2),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: const Icon(Icons.add, size: 28),
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class DummyPage extends StatelessWidget {
-  final String title;
-  const DummyPage({super.key, required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Text(
-          "ขออภัย เกิดข้อผิดพลาด ($title)",
-          style: const TextStyle(fontSize: 22),
-        ),
       ),
     );
   }

@@ -6,6 +6,9 @@ import 'package:moto/screen/BaseLayout.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:moto/screen/motoProfile.dart';
+import 'package:provider/provider.dart';
+import '../theme/app_theme.dart';
+import 'theme_selector_sheet.dart';
 
 class SettingScreen extends StatelessWidget {
   const SettingScreen({super.key});
@@ -99,6 +102,22 @@ class SettingScreen extends StatelessWidget {
 
                 SizedBox(height: screenHeight * 0.02),
 
+                Builder(
+                  builder: (context) {
+                    final themeProvider = context.watch<ThemeProvider>();
+                    return buildMenuButton(
+                      context,
+                      screenWidth,
+                      icon: Icons.palette_rounded,
+                      iconColor: themeProvider.colors.primary,
+                      label: 'ธีมสีและหน้าตาแอป (${themeProvider.currentTheme.name})',
+                      onPressed: () {
+                        ThemeSelectorSheet.show(context);
+                      },
+                    );
+                  },
+                ),
+
                 buildMenuButton(
                   context,
                   screenWidth,
@@ -131,6 +150,7 @@ class SettingScreen extends StatelessWidget {
     required IconData icon,
     required String label,
     required VoidCallback onPressed,
+    Color? iconColor,
   }) {
     return Padding(
       padding: EdgeInsets.only(bottom: screenWidth * 0.03),
@@ -138,7 +158,7 @@ class SettingScreen extends StatelessWidget {
         width: double.infinity, // ✅ ให้เต็มความกว้างที่เหลือ
         child: ElevatedButton.icon(
           onPressed: onPressed,
-          icon: Icon(icon, size: screenWidth * 0.06, color: Colors.black87),
+          icon: Icon(icon, size: screenWidth * 0.06, color: iconColor ?? Colors.black87),
           label: Text(
             label,
             style: TextStyle(
@@ -172,12 +192,13 @@ PreferredSizeWidget buildCustomAppBarforthispage({
 }) {
   final screenWidth = MediaQuery.of(context).size.width;
   final screenHeight = MediaQuery.of(context).size.height;
+  final colors = context.watch<ThemeProvider>().colors;
 
   return PreferredSize(
     preferredSize: Size.fromHeight(screenHeight * 0.10),
     child: AppBar(
       automaticallyImplyLeading: false,
-      backgroundColor: const Color.fromARGB(255, 182, 182, 182),
+      backgroundColor: colors.appBarBg,
       titleSpacing: 0,
       flexibleSpace: SafeArea(
         child: Column(
@@ -216,7 +237,7 @@ PreferredSizeWidget buildCustomAppBarforthispage({
                 Text(
                   title,
                   style: TextStyle(
-                    color: Colors.black,
+                    color: colors.appBarText,
                     fontSize: screenWidth * 0.06,
                     fontWeight: FontWeight.bold,
                   ),

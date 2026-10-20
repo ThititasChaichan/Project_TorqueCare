@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../notification_service.dart';
+import '../theme/app_theme.dart';
+import 'package:provider/provider.dart';
 
 class AddPaperNotificationScreen extends StatefulWidget {
   final String motoId;
@@ -27,7 +29,11 @@ class _AddPaperNotificationScreenState
     extends State<AddPaperNotificationScreen> {
   final _formKey = GlobalKey<FormState>();
   bool _loading = false;
-  bool get _isEditMode => widget.existingData != null;
+  bool _checkingExisting = false;
+
+  String? _detectedDocPath;
+  String? get _effectiveDocPath => widget.docPath ?? _detectedDocPath;
+  bool get _isEditMode => _effectiveDocPath != null;
 
   String? _selectedPaperType;
   DateTime? _selectedExpiryDate;
@@ -44,11 +50,66 @@ class _AddPaperNotificationScreenState
   void initState() {
     super.initState();
     // ถ้าเป็น mode แก้ไข ให้ pre-fill ข้อมูลเดิม
-    if (_isEditMode) {
+    if (widget.existingData != null) {
       final data = widget.existingData!;
       _selectedPaperType = data['type'];
       final Timestamp? ts = data['expiry_date'] as Timestamp?;
       _selectedExpiryDate = ts?.toDate();
+    }
+  }
+
+  Future<void> _checkExistingNotification(String type) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    final bool requiresMoto = type != 'ใบขับขี่';
+    if (requiresMoto && widget.motoId.isEmpty) return;
+
+    setState(() => _checkingExisting = true);
+    try {
+      CollectionReference colRef;
+      if (requiresMoto) {
+        colRef = FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('motos')
+            .doc(widget.motoId)
+            .collection('notifications')
+            .doc('เอกสาร')
+            .collection(type);
+      } else {
+        colRef = FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('notifications')
+            .doc('เอกสาร')
+            .collection(type);
+      }
+
+      final snapshot = await colRef.get();
+      if (snapshot.docs.isNotEmpty) {
+        final doc = snapshot.docs.first;
+        final data = doc.data() as Map<String, dynamic>;
+        final Timestamp? ts = data['expiry_date'] as Timestamp?;
+        if (mounted) {
+          setState(() {
+            _detectedDocPath = doc.reference.path;
+            _selectedExpiryDate = ts?.toDate();
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _detectedDocPath = null;
+            // ยังไม่มีข้อมูลในระบบ ให้ผู้ใช้เลือกวันที่ใหม่
+            _selectedExpiryDate = null;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error checking existing notification: $e');
+    } finally {
+      if (mounted) setState(() => _checkingExisting = false);
     }
   }
 
@@ -85,42 +146,54 @@ class _AddPaperNotificationScreenState
     setState(() => _loading = true);
 
     try {
-      final notificationData = {
+      final notificationData = <String, dynamic>{
         'expiry_date': Timestamp.fromDate(_selectedExpiryDate!),
-        'createdAt': Timestamp.now(),
+        'type': _selectedPaperType,
+        'updatedAt': Timestamp.now(),
       };
 
-      if (_isEditMode && widget.docPath != null) {
-        // mode แก้ไข — update document เดิม
-        await FirebaseFirestore.instance
-            .doc(widget.docPath!)
-            .update(notificationData);
-        final docId = widget.docPath!.split('/').last;
-        await NotificationService().clearScheduledKeys(docId);
-      } else {
-        // mode เพิ่มใหม่
-        final category = 'เอกสาร';
-        final type = _selectedPaperType!;
+      final category = 'เอกสาร';
+      final type = _selectedPaperType!;
 
-        CollectionReference colRef;
-        if (requiresMoto) {
-          colRef = FirebaseFirestore.instance
-              .collection('users')
-              .doc(uid)
-              .collection('motos')
-              .doc(widget.motoId)
-              .collection('notifications')
-              .doc(category)
-              .collection(type);
-        } else {
-          colRef = FirebaseFirestore.instance
-              .collection('users')
-              .doc(uid)
-              .collection('notifications')
-              .doc(category)
-              .collection(type);
+      CollectionReference colRef;
+      if (requiresMoto) {
+        colRef = FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('motos')
+            .doc(widget.motoId)
+            .collection('notifications')
+            .doc(category)
+            .collection(type);
+      } else {
+        colRef = FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('notifications')
+            .doc(category)
+            .collection(type);
+      }
+
+      // ตรวจสอบเอกสารที่มีอยู่ทั้งหมดใน collection นี้
+      final querySnap = await colRef.get();
+
+      if (querySnap.docs.isNotEmpty) {
+        // อัปเดตเอกสารแรกที่พบ
+        final firstDoc = querySnap.docs.first;
+        await firstDoc.reference.set(notificationData, SetOptions(merge: true));
+        await NotificationService().clearScheduledKeys(firstDoc.id);
+
+        // หากมีเอกสารซ้ำซ้อนในอดีต (duplicates) ลบทิ้งให้สะอาด
+        for (int i = 1; i < querySnap.docs.length; i++) {
+          final dupDoc = querySnap.docs[i];
+          await NotificationService().clearScheduledKeys(dupDoc.id);
+          await dupDoc.reference.delete();
         }
-        await colRef.add(notificationData);
+      } else {
+        // ยังไม่เคยมี -> สร้างใหม่ 1 รายการ
+        notificationData['createdAt'] = Timestamp.now();
+        final newDoc = await colRef.add(notificationData);
+        await NotificationService().clearScheduledKeys(newDoc.id);
       }
 
       if (mounted) {
@@ -137,7 +210,8 @@ class _AddPaperNotificationScreenState
   }
 
   Future<void> _deleteData() async {
-    if (widget.docPath == null) return;
+    final docPath = _effectiveDocPath;
+    if (docPath == null && _selectedPaperType == null) return;
 
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -164,7 +238,40 @@ class _AddPaperNotificationScreenState
 
     setState(() => _loading = true);
     try {
-      await FirebaseFirestore.instance.doc(widget.docPath!).delete();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && _selectedPaperType != null) {
+        final bool requiresMoto = _selectedPaperType != 'ใบขับขี่';
+        CollectionReference colRef;
+        if (requiresMoto) {
+          colRef = FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .collection('motos')
+              .doc(widget.motoId)
+              .collection('notifications')
+              .doc('เอกสาร')
+              .collection(_selectedPaperType!);
+        } else {
+          colRef = FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .collection('notifications')
+              .doc('เอกสาร')
+              .collection(_selectedPaperType!);
+        }
+
+        // ลบเอกสารทั้งหมดใน collection นี้ (รวมถึงอันซ้ำซ้อนถ้ามี)
+        final snap = await colRef.get();
+        for (final doc in snap.docs) {
+          await NotificationService().clearScheduledKeys(doc.id);
+          await doc.reference.delete();
+        }
+      } else if (docPath != null) {
+        final docId = docPath.split('/').last;
+        await NotificationService().clearScheduledKeys(docId);
+        await FirebaseFirestore.instance.doc(docPath).delete();
+      }
+
       if (mounted) {
         Navigator.pop(context, true);
         _showSnackBar('ลบรายการสำเร็จ');
@@ -203,9 +310,14 @@ class _AddPaperNotificationScreenState
           items: _papers
               .map((item) => DropdownMenuItem(value: item, child: Text(item)))
               .toList(),
-          onChanged: _isEditMode
-              ? null // ตอนแก้ไขไม่ให้เปลี่ยนประเภท
-              : (val) => setState(() => _selectedPaperType = val),
+          onChanged: widget.existingData != null
+              ? null // หากเข้ามาจากการกดแก้ไขการ์ดเจาะจง จะไม่ให้เปลี่ยนประเภท
+              : (val) {
+                  if (val != null) {
+                    setState(() => _selectedPaperType = val);
+                    _checkExistingNotification(val);
+                  }
+                },
           validator: (v) => v == null ? 'กรุณาเลือกประเภท' : null,
         ),
       ],
@@ -249,6 +361,7 @@ class _AddPaperNotificationScreenState
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
     final bool showPrice = [
       'พ.ร.บ.',
       'ภาษีประจำปี',
@@ -281,24 +394,24 @@ class _AddPaperNotificationScreenState
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF007A35).withOpacity(0.08),
+                          color: colors.primary.withOpacity(0.08),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: const Color(0xFF007A35).withOpacity(0.3),
+                            color: colors.primary.withOpacity(0.3),
                           ),
                         ),
                         child: Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.motorcycle,
-                              color: Color(0xFF007A35),
+                              color: colors.primary,
                             ),
                             const SizedBox(width: 8),
                             Text(
                               widget.motoLabel,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF007A35),
+                                color: colors.primary,
                               ),
                             ),
                           ],
@@ -307,6 +420,42 @@ class _AddPaperNotificationScreenState
                       const SizedBox(height: 16),
                     ],
                     _buildDropdown(),
+                    if (_checkingExisting) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        backgroundColor: Colors.transparent,
+                        color: colors.primary,
+                      ),
+                    ],
+                    if (_selectedPaperType != null && _isEditMode) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amber.shade400),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.edit_note,
+                                color: Colors.amber.shade800, size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'พบข้อมูล "$_selectedPaperType" ในระบบแล้ว (โหมดแก้ไขข้อมูลเดิม)',
+                                style: TextStyle(
+                                  color: Colors.amber.shade900,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     if (_selectedPaperType != null) ...[
                       _buildDateField(),
@@ -317,7 +466,7 @@ class _AddPaperNotificationScreenState
                           onPressed: _saveData,
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.all(16),
-                            backgroundColor: const Color(0xFF007A35),
+                            backgroundColor: colors.primary,
                             foregroundColor: Colors.white,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8),

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../notification_service.dart';
+import '../theme/app_theme.dart';
+import 'package:provider/provider.dart';
 
 class AddServiceNotificationScreen extends StatefulWidget {
   final String motoId;
@@ -27,7 +29,11 @@ class _AddServiceNotificationScreenState
     extends State<AddServiceNotificationScreen> {
   final _formKey = GlobalKey<FormState>();
   bool _loading = false;
-  bool get _isEditMode => widget.existingData != null;
+  bool _checkingExisting = false;
+
+  String? _detectedDocPath;
+  String? get _effectiveDocPath => widget.docPath ?? _detectedDocPath;
+  bool get _isEditMode => _effectiveDocPath != null;
 
   String? _selectedServiceType;
   double? _selectedPrice;
@@ -44,13 +50,58 @@ class _AddServiceNotificationScreenState
   @override
   void initState() {
     super.initState();
-    if (_isEditMode) {
+    if (widget.existingData != null) {
       final data = widget.existingData!;
       _selectedServiceType = data['type'];
       _selectedPrice = (data['price'] as num?)?.toDouble();
       _selectedKm = (data['next_km'] as num?)?.toInt();
       final Timestamp? ts = data['expiry_date'] as Timestamp?;
       _selectedExpiryDate = ts?.toDate();
+    }
+  }
+
+  Future<void> _checkExistingNotification(String type) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || widget.motoId.isEmpty) return;
+
+    setState(() => _checkingExisting = true);
+    try {
+      final colRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('motos')
+          .doc(widget.motoId)
+          .collection('notifications')
+          .doc('บริการ')
+          .collection(type);
+
+      final snapshot = await colRef.get();
+      if (snapshot.docs.isNotEmpty) {
+        final doc = snapshot.docs.first;
+        final data = doc.data() as Map<String, dynamic>;
+        final Timestamp? ts = data['expiry_date'] as Timestamp?;
+        if (mounted) {
+          setState(() {
+            _detectedDocPath = doc.reference.path;
+            _selectedPrice = (data['price'] as num?)?.toDouble();
+            _selectedKm = (data['next_km'] as num?)?.toInt();
+            _selectedExpiryDate = ts?.toDate();
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _detectedDocPath = null;
+            _selectedPrice = null;
+            _selectedKm = null;
+            _selectedExpiryDate = null;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error checking existing service notification: $e');
+    } finally {
+      if (mounted) setState(() => _checkingExisting = false);
     }
   }
 
@@ -162,29 +213,41 @@ class _AddServiceNotificationScreenState
       final notificationData = <String, dynamic>{
         'price': _selectedPrice,
         'next_km': _selectedKm,
+        'type': _selectedServiceType,
         'expiry_date': _selectedExpiryDate != null
             ? Timestamp.fromDate(_selectedExpiryDate!)
             : null,
-        'createdAt': Timestamp.now(),
+        'updatedAt': Timestamp.now(),
       };
 
-      if (_isEditMode && widget.docPath != null) {
-        await FirebaseFirestore.instance
-            .doc(widget.docPath!)
-            .update(notificationData);
-        final docId = widget.docPath!.split('/').last;
-        await NotificationService().clearScheduledKeys(docId);
+      final colRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('motos')
+          .doc(widget.motoId)
+          .collection('notifications')
+          .doc('บริการ')
+          .collection(_selectedServiceType!);
+
+      final querySnap = await colRef.get();
+
+      if (querySnap.docs.isNotEmpty) {
+        // อัปเดตรายการเดิม
+        final firstDoc = querySnap.docs.first;
+        await firstDoc.reference.set(notificationData, SetOptions(merge: true));
+        await NotificationService().clearScheduledKeys(firstDoc.id);
+
+        // กำจัดเอกสารซ้ำซ้อนในอดีตถ้ามี
+        for (int i = 1; i < querySnap.docs.length; i++) {
+          final dupDoc = querySnap.docs[i];
+          await NotificationService().clearScheduledKeys(dupDoc.id);
+          await dupDoc.reference.delete();
+        }
       } else {
-        // path: users/{uid}/motos/{motoId}/notifications/บริการ/{type}/{autoId}
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('motos')
-            .doc(widget.motoId)
-            .collection('notifications')
-            .doc('บริการ')
-            .collection(_selectedServiceType!)
-            .add(notificationData);
+        // เพิ่มใหม่ 1 รายการ
+        notificationData['createdAt'] = Timestamp.now();
+        final newDoc = await colRef.add(notificationData);
+        await NotificationService().clearScheduledKeys(newDoc.id);
       }
 
       if (mounted) {
@@ -200,7 +263,8 @@ class _AddServiceNotificationScreenState
   }
 
   Future<void> _deleteData() async {
-    if (widget.docPath == null) return;
+    final docPath = _effectiveDocPath;
+    if (docPath == null && _selectedServiceType == null) return;
 
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -226,7 +290,28 @@ class _AddServiceNotificationScreenState
 
     setState(() => _loading = true);
     try {
-      await FirebaseFirestore.instance.doc(widget.docPath!).delete();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && _selectedServiceType != null && widget.motoId.isNotEmpty) {
+        final colRef = FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('motos')
+            .doc(widget.motoId)
+            .collection('notifications')
+            .doc('บริการ')
+            .collection(_selectedServiceType!);
+
+        final snap = await colRef.get();
+        for (final doc in snap.docs) {
+          await NotificationService().clearScheduledKeys(doc.id);
+          await doc.reference.delete();
+        }
+      } else if (docPath != null) {
+        final docId = docPath.split('/').last;
+        await NotificationService().clearScheduledKeys(docId);
+        await FirebaseFirestore.instance.doc(docPath).delete();
+      }
+
       if (mounted) {
         Navigator.pop(context, true);
         _showSnackBar('ลบรายการสำเร็จ');
@@ -264,9 +349,14 @@ class _AddServiceNotificationScreenState
               .map((item) =>
                   DropdownMenuItem(value: item, child: Text(item)))
               .toList(),
-          onChanged: _isEditMode
+          onChanged: widget.existingData != null
               ? null
-              : (val) => setState(() => _selectedServiceType = val),
+              : (val) {
+                  if (val != null) {
+                    setState(() => _selectedServiceType = val);
+                    _checkExistingNotification(val);
+                  }
+                },
           validator: (v) => v == null ? 'กรุณาเลือกประเภทบริการ' : null,
         ),
       ],
@@ -311,6 +401,8 @@ class _AddServiceNotificationScreenState
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
+
     return Scaffold(
       appBar: AppBar(
         title:
@@ -338,22 +430,21 @@ class _AddServiceNotificationScreenState
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0057A8).withOpacity(0.08),
+                          color: colors.primary.withOpacity(0.08),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                              color:
-                                  const Color(0xFF0057A8).withOpacity(0.3)),
+                            color: colors.primary.withOpacity(0.3),
+                          ),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.motorcycle,
-                                color: Color(0xFF0057A8)),
+                            Icon(Icons.motorcycle, color: colors.primary),
                             const SizedBox(width: 8),
                             Text(
                               widget.motoLabel,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF0057A8),
+                                color: colors.primary,
                               ),
                             ),
                           ],
@@ -362,6 +453,42 @@ class _AddServiceNotificationScreenState
                       const SizedBox(height: 16),
                     ],
                     _buildDropdown(),
+                    if (_checkingExisting) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        backgroundColor: Colors.transparent,
+                        color: colors.primary,
+                      ),
+                    ],
+                    if (_selectedServiceType != null && _isEditMode) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amber.shade400),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.edit_note,
+                                color: Colors.amber.shade800, size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'พบข้อมูล "$_selectedServiceType" ในระบบแล้ว (โหมดแก้ไขข้อมูลเดิม)',
+                                style: TextStyle(
+                                  color: Colors.amber.shade900,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     if (_selectedServiceType != null) ...[
                       _buildTappableField(
@@ -401,7 +528,7 @@ class _AddServiceNotificationScreenState
                           onPressed: _saveData,
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.all(16),
-                            backgroundColor: const Color(0xFF0057A8),
+                            backgroundColor: colors.primary,
                             foregroundColor: Colors.white,
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(8)),

@@ -1,7 +1,9 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../theme/app_theme.dart';
 
-/// ✅ Widget ใหม่: ExpandableFab (ไม่มี Navigator ภายใน)
+/// ✅ ExpandableFab: ปุ่มลอยสำหรับเลือกสร้างการแจ้งเตือนเอกสาร/งานบริการ
 class ExpandableFab extends StatefulWidget {
   final List<Map<String, dynamic>> menuItems;
   final void Function(int index) onItemSelected;
@@ -38,10 +40,10 @@ class _ExpandableFabState extends State<ExpandableFab>
 
     _animations = List.generate(widget.menuItems.length, (index) {
       final start = 0.1 * index;
-      final end = start + 0.6;
+      final end = (start + 0.6).clamp(0.0, 1.0);
       return Tween<Offset>(
-        begin: const Offset(0, 1.5),
-        end: const Offset(0, 0),
+        begin: const Offset(0, 1.2),
+        end: Offset.zero,
       ).animate(
         CurvedAnimation(
           parent: _controller,
@@ -60,7 +62,14 @@ class _ExpandableFabState extends State<ExpandableFab>
     setState(() => _isMenuOpen = !_isMenuOpen);
   }
 
-  Widget _buildMenuItem(IconData icon, String text, int index) {
+  Widget _buildMenuItem(
+    IconData icon,
+    String text,
+    int index,
+    AppColors colors,
+  ) {
+    final iconColor = index == 0 ? colors.docBadge : colors.serviceBadge;
+
     return SlideTransition(
       position: _animations[index],
       child: Padding(
@@ -68,30 +77,41 @@ class _ExpandableFabState extends State<ExpandableFab>
         child: GestureDetector(
           onTap: () {
             _toggleMenu();
-            widget.onItemSelected(index); // ✅ ส่ง index กลับไป
+            widget.onItemSelected(index);
           },
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.black, width: 1.5),
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.grey.shade200),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.15),
-                  blurRadius: 6,
-                  offset: const Offset(2, 2),
+                  color: Colors.black.withOpacity(0.08),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 22, color: Colors.black87),
-                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: iconColor.withOpacity(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: 20, color: iconColor),
+                ),
+                const SizedBox(width: 10),
                 Text(
                   text,
-                  style: const TextStyle(fontSize: 16, color: Colors.black87),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black87,
+                  ),
                 ),
               ],
             ),
@@ -109,6 +129,8 @@ class _ExpandableFabState extends State<ExpandableFab>
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.watch<ThemeProvider>().colors;
+
     return Stack(
       children: [
         if (_isMenuOpen)
@@ -129,7 +151,12 @@ class _ExpandableFabState extends State<ExpandableFab>
               mainAxisSize: MainAxisSize.min,
               children: List.generate(widget.menuItems.length, (index) {
                 final item = widget.menuItems[index];
-                return _buildMenuItem(item["icon"], item["text"], index);
+                return _buildMenuItem(
+                  item["icon"],
+                  item["text"],
+                  index,
+                  colors,
+                );
               }),
             ),
           ),
@@ -147,37 +174,17 @@ class _ExpandableFabState extends State<ExpandableFab>
             },
             child: FloatingActionButton(
               onPressed: _toggleMenu,
-              backgroundColor: Colors.pinkAccent,
+              backgroundColor: colors.primary,
               foregroundColor: Colors.white,
-              elevation: 6,
+              elevation: 4,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(30),
-                side: const BorderSide(color: Colors.black, width: 2),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: const Icon(Icons.add, size: 28),
             ),
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Dummy page
-class DummyPage extends StatelessWidget {
-  final String title;
-  const DummyPage({super.key, required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Text(
-          "ขออภัย เกิดข้อผิดพลาด ($title)",
-          style: const TextStyle(fontSize: 22),
-        ),
-      ),
     );
   }
 }

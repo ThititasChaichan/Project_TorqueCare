@@ -131,7 +131,7 @@ async function runNotificationCron() {
     // วนลูปตรวจเอกสาร & บริการ
     for (const [category, types] of Object.entries(structure)) {
       for (const type of types) {
-        // 1) User level (เช่น ใบขับขี่)
+        // 1) User level (เช่น ใบขับขี่ มี 1 ฉบับต่อผู้ใช้)
         const userNotiSnap = await db
           .collection("users")
           .doc(uid)
@@ -140,11 +140,20 @@ async function runNotificationCron() {
           .collection(type)
           .get();
 
-        userNotiSnap.forEach((doc) => {
-          checkAndCollectAlert(doc.data(), type, category, "🪪 ข้อมูลเอกสารผู้ขับขี่", today, matchingAlerts);
-        });
+        if (!userNotiSnap.empty) {
+          // ถ้ามีหลายรายการในระบบ ให้หยิบรายการที่มีการอัปเดตล่าสุดเพียง 1 รายการเท่านั้น
+          const docs = userNotiSnap.docs.map((d) => d.data());
+          docs.sort((a, b) => {
+            const tA = (a.updatedAt || a.createdAt || a.expiry_date);
+            const tB = (b.updatedAt || b.createdAt || b.expiry_date);
+            const msA = tA && tA.toMillis ? tA.toMillis() : 0;
+            const msB = tB && tB.toMillis ? tB.toMillis() : 0;
+            return msB - msA;
+          });
+          checkAndCollectAlert(docs[0], type, category, "🪪 ข้อมูลเอกสารผู้ขับขี่", today, matchingAlerts);
+        }
 
-        // 2) Moto level (สำหรับรถแต่ละคัน)
+        // 2) Moto level (สำหรับรถแต่ละคัน มี 1 รายการต่อประเภทต่อคัน)
         for (const [motoId, motoLabel] of Object.entries(motoMap)) {
           const motoNotiSnap = await db
             .collection("users")
@@ -156,22 +165,41 @@ async function runNotificationCron() {
             .collection(type)
             .get();
 
-          motoNotiSnap.forEach((doc) => {
-            checkAndCollectAlert(doc.data(), type, category, `🏍️ รถ: ${motoLabel}`, today, matchingAlerts);
-          });
+          if (!motoNotiSnap.empty) {
+            // ป้องกันการแจ้งเตือนซ้ำ: รถ 1 คัน มีเอกสาร/บริการประเภทละ 1 รายการเท่านั้น
+            const docs = motoNotiSnap.docs.map((d) => d.data());
+            docs.sort((a, b) => {
+              const tA = (a.updatedAt || a.createdAt || a.expiry_date);
+              const tB = (b.updatedAt || b.createdAt || b.expiry_date);
+              const msA = tA && tA.toMillis ? tA.toMillis() : 0;
+              const msB = tB && tB.toMillis ? tB.toMillis() : 0;
+              return msB - msA;
+            });
+            checkAndCollectAlert(docs[0], type, category, `🏍️ รถ: ${motoLabel}`, today, matchingAlerts);
+          }
         }
       }
     }
 
-    if (matchingAlerts.length > 0) {
-      console.log(`📌 พบรายการที่เข้าเงื่อนไข ${matchingAlerts.length} รายการสำหรับ ${lineUserId}`);
+    // กรองป้องกันการแจ้งเตือนซ้ำซ้อนในระดับผลลัพธ์
+    const uniqueAlertMap = new Map();
+    for (const alert of matchingAlerts) {
+      const uKey = `${alert.category}_${alert.type}_${alert.label}`;
+      if (!uniqueAlertMap.has(uKey)) {
+        uniqueAlertMap.set(uKey, alert);
+      }
+    }
+    const finalAlerts = Array.from(uniqueAlertMap.values());
+
+    if (finalAlerts.length > 0) {
+      console.log(`📌 พบรายการที่เข้าเงื่อนไข ${finalAlerts.length} รายการสำหรับ ${lineUserId}`);
 
       // สร้างข้อความแจ้งเตือนสรุป
       const buffer = [];
       buffer.push("🔔 แจ้งเตือนจาก TorqueCare");
       buffer.push("--------------------------------");
 
-      for (const alert of matchingAlerts) {
+      for (const alert of finalAlerts) {
         buffer.push(`\n${alert.title}`);
         buffer.push(` • ${alert.type} : ${alert.body}`);
         if (alert.label) buffer.push(`   (${alert.label})`);
