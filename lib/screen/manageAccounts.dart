@@ -126,9 +126,15 @@ class _ManageAccountsScreenState extends State<ManageAccountsScreen> {
       appBar: AppBar(title: const Text('จัดการบัญชี'), centerTitle: true),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
+          : RefreshIndicator(
+              color: Colors.blue,
+              onRefresh: _loadUserData,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: const EdgeInsets.all(20),
+                child: Column(
                 children: [
                   Stack(
                     alignment: Alignment.bottomRight,
@@ -261,6 +267,7 @@ class _ManageAccountsScreenState extends State<ManageAccountsScreen> {
                 ],
               ),
             ),
+          ),
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:moto/screen/event.dart';
 import 'package:moto/screen/report.dart';
 import 'package:provider/provider.dart';
 import '../moto_provider.dart';
+import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -17,10 +18,27 @@ class BaseLayout extends StatelessWidget {
   final int activeIndex;
   const BaseLayout({super.key, required this.body, required this.activeIndex});
 
+  String _getTitle(int index) {
+    switch (index) {
+      case 0:
+        return 'หน้าแรก';
+      case 1:
+        return 'การแจ้งเตือน';
+      case 2:
+        return 'ประวัติการใช้งาน';
+      case 3:
+        return 'รายงานและสถิติ';
+      case 4:
+        return 'กิจกรรม';
+      default:
+        return 'หน้าแรก';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: buildCustomAppBar(context: context, title: 'หน้าแรก'),
+      appBar: buildCustomAppBar(context: context, title: _getTitle(activeIndex)),
       body: body,
       bottomNavigationBar: bottomNavigationBar(context, activeIndex),
     );
@@ -35,16 +53,6 @@ PreferredSizeWidget buildCustomAppBar({
   final screenWidth = MediaQuery.of(context).size.width;
   final moto = context.watch<MotoProvider>().selectedMoto;
   final colors = context.watch<ThemeProvider>().colors;
-  Map<String, dynamic>? motoData;
-  Future<List<Map<String, dynamic>>> fetchMotoData() async {
-    final user = FirebaseAuth.instance.currentUser;
-    final snapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user?.uid)
-        .collection('motos')
-        .get();
-    return snapshot.docs.map((doc) => doc.data()).toList();
-  }
 
   return PreferredSize(
     preferredSize: Size.fromHeight(screenHeight * 0.188),
@@ -82,14 +90,19 @@ PreferredSizeWidget buildCustomAppBar({
                     height: screenHeight * 0.08,
                   ),
                   SizedBox(width: screenWidth * 0.02),
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: screenWidth * 0.06,
-                      fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: screenWidth * 0.06,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
+                  SizedBox(width: screenWidth * 0.02),
                 ],
               ),
               SizedBox(height: screenHeight * 0.005),
@@ -104,58 +117,68 @@ PreferredSizeWidget buildCustomAppBar({
                 alignment: Alignment.center,
                 child: Stack(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.start,
-                      children: [
-                        SizedBox(width: screenWidth * 0.02),
-                        if (moto?['brand'] == 'Honda')
-                          SvgPicture.asset(
-                            'assets/moto_logo/honda.svg',
-                            width: screenWidth * 0.1,
-                          )
-                        else if (moto?['brand'] == 'Yamaha')
-                          SvgPicture.asset(
-                            'assets/moto_logo/yamaha.svg',
-                            width: screenWidth * 0.1,
-                          )
-                        else if (moto?['brand'] == 'Suzuki')
-                          SvgPicture.asset(
-                            'assets/moto_logo/suzuki.svg',
-                            width: screenWidth * 0.1,
-                          )
-                        else
-                          Icon(
-                            Icons.motorcycle,
-                            size: screenWidth * 0.07,
-                            color: Colors.teal,
+                    Padding(
+                      padding: EdgeInsets.only(right: screenWidth * 0.11),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.start,
+                        children: [
+                          SizedBox(width: screenWidth * 0.02),
+                          if (moto?['brand'] == 'Honda')
+                            SvgPicture.asset(
+                              'assets/moto_logo/honda.svg',
+                              width: screenWidth * 0.1,
+                            )
+                          else if (moto?['brand'] == 'Yamaha')
+                            SvgPicture.asset(
+                              'assets/moto_logo/yamaha.svg',
+                              width: screenWidth * 0.1,
+                            )
+                          else if (moto?['brand'] == 'Suzuki')
+                            SvgPicture.asset(
+                              'assets/moto_logo/suzuki.svg',
+                              width: screenWidth * 0.1,
+                            )
+                          else
+                            Icon(
+                              Icons.motorcycle,
+                              size: screenWidth * 0.07,
+                              color: Colors.teal,
+                            ),
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: '  ${moto?['brand'] ?? '-'}',
+                                    style: TextStyle(
+                                      color: Colors.black,
+                                      fontSize: screenWidth * 0.050,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: ' ${moto?['model'] ?? '-'}',
+                                    style: TextStyle(
+                                      color: Colors.black,
+                                      fontSize: screenWidth * 0.045,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: ' | ${moto?['plate'] ?? '-'}',
+                                    style: TextStyle(
+                                      color: Colors.black,
+                                      fontSize: screenWidth * 0.040,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        Text(
-                          '  ${moto?['brand'] ?? '-'}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontSize: screenWidth * 0.050,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          ' ${moto?['model'] ?? '-'}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontSize: screenWidth * 0.045,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        Text(
-                          ' | ${moto?['plate'] ?? '-'}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontSize: screenWidth * 0.040,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     Positioned(
                       right: 0,
@@ -255,7 +278,10 @@ PreferredSizeWidget buildCustomAppBar({
                                               final m = motos[i];
                                               final brand = m['brand'] ?? '-';
                                               final model = m['model'] ?? '-';
-                                              final plate = m['plate'] ?? '-';
+                                              final plate = formatPlateWithProvince(
+                                                m['plate'],
+                                                m['plateProvince'],
+                                              );
                                               final distance =
                                                   m['distance']?.toString() ??
                                                   '-';

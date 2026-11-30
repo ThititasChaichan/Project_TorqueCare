@@ -2,11 +2,12 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tz;
-import 'package:flutter/material.dart'; // แก้ Error: debugPrint
-import 'package:cloud_firestore/cloud_firestore.dart'; // แก้ Error: FirebaseFirestore, QuerySnapshot, Timestamp
-import 'package:firebase_auth/firebase_auth.dart'; // แก้ Error: FirebaseAuth
-import 'package:intl/intl.dart'; // แก้ Error: DateFormat
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:intl/intl.dart';
 import 'line_notification_service.dart';
+import 'reminder_helper.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -63,10 +64,14 @@ class NotificationService {
       '7',
       '3',
       '0',
+      'km_overdue',
+      'km_300',
       'line_overdue',
       'line_7',
       'line_3',
       'line_0',
+      'line_km_overdue',
+      'line_km_300',
     ]) {
       await prefs.remove(_scheduleKey(docId, suffix));
     }
@@ -124,7 +129,7 @@ class NotificationService {
         if (motoLabel != null && motoLabel.isNotEmpty) {
           buffer.writeln('🏍️ รถ: $motoLabel');
         }
-        buffer.writeln('📅 $body');
+        buffer.writeln('📌 $body');
 
         final success = await LineNotificationService.sendCustomTextMessage(
           lineUserId: lineUserId,
@@ -150,7 +155,6 @@ class NotificationService {
     final key = _scheduleKey(docId, 'overdue');
     if (await _isAlreadyScheduled(key)) return;
 
-    // ✅ v17+: show() ใช้ named parameters ทั้งหมด
     await _plugin.show(
       id: id,
       title: title,
@@ -159,7 +163,6 @@ class NotificationService {
     );
     await _markAsScheduled(key);
 
-    // ยิงเข้า LINE ควบคู่กันตามเงื่อนไขเดียวกับ Notification ของแอป
     await sendLineAlertOnce(
       docId: docId,
       suffix: 'overdue',
@@ -167,6 +170,69 @@ class NotificationService {
       body: body,
       motoLabel: motoLabel,
     );
+  }
+
+  /// ตรวจเช็คระยะกิโลเมตร ("ถึงกิโลเมตร หรือ ถึงวัน อย่างใดอย่างหนึ่งถึงก่อน")
+  /// แจ้งเตือนเมื่อเหลืออีกไม่เกิน 300 กม. หรือเมื่อเกินระยะกิโลเมตรที่ตั้งไว้ (ครั้งละ 1 รอบต่อรอบเซอร์วิส)
+  Future<void> checkAndTriggerMileageAlert({
+    required String docId,
+    required String type,
+    required int nextKm,
+    required int currentKm,
+    String? motoLabel,
+  }) async {
+    if (docId.isEmpty || nextKm <= 0) return;
+    final int kmLeft = nextKm - currentKm;
+
+    if (kmLeft < 0) {
+      final key = _scheduleKey(docId, 'km_overdue');
+      if (await _isAlreadyScheduled(key)) return;
+
+      final title = '⚠️ เกินระยะเช็คแล้ว: $type';
+      final body =
+          'ไมล์ปัจจุบัน ${NumberFormat('#,###').format(currentKm)} กม. (กำหนดที่ ${NumberFormat('#,###').format(nextKm)} กม. เกินมา ${NumberFormat('#,###').format(kmLeft.abs())} กม.)';
+
+      await _plugin.show(
+        id: '${docId}_km_overdue'.hashCode.abs(),
+        title: title,
+        body: body,
+        notificationDetails: _notifDetails,
+      );
+      await _markAsScheduled(key);
+
+      await sendLineAlertOnce(
+        docId: docId,
+        suffix: 'km_overdue',
+        title: title,
+        body: body,
+        motoLabel: motoLabel,
+      );
+    } else if (kmLeft <= 300) {
+      final key = _scheduleKey(docId, 'km_300');
+      if (await _isAlreadyScheduled(key)) return;
+
+      final title = kmLeft == 0
+          ? '🔧 ถึงระยะเซอร์วิสพอดี: $type'
+          : '🔧 ใกล้ถึงระยะเซอร์วิส: $type (อีก ${NumberFormat('#,###').format(kmLeft)} กม.)';
+      final body =
+          'ไมล์ปัจจุบัน ${NumberFormat('#,###').format(currentKm)} / กำหนด ${NumberFormat('#,###').format(nextKm)} กม. โปรดเตรียมเช็คระยะ';
+
+      await _plugin.show(
+        id: '${docId}_km_300'.hashCode.abs(),
+        title: title,
+        body: body,
+        notificationDetails: _notifDetails,
+      );
+      await _markAsScheduled(key);
+
+      await sendLineAlertOnce(
+        docId: docId,
+        suffix: 'km_300',
+        title: title,
+        body: body,
+        motoLabel: motoLabel,
+      );
+    }
   }
 
   Future<void> scheduleNotificationOnce({
@@ -182,7 +248,6 @@ class NotificationService {
 
     final tzDate = tz.TZDateTime.from(scheduledDate, tz.local);
 
-    // ✅ v17+: zonedSchedule() ใช้ named parameters ทั้งหมด
     await _plugin.zonedSchedule(
       id: id,
       title: title,
@@ -215,7 +280,7 @@ class NotificationService {
 
   Future<List<Map<String, dynamic>>> fetchAndScheduleNotifications() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return []; // ถ้ายังไม่ได้ล็อกอิน ให้คืนค่าลิสต์ว่าง
+    if (uid == null) return [];
 
     List<Map<String, dynamic>> tempList = [];
     final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
@@ -233,19 +298,41 @@ class NotificationService {
         'เปลี่ยนยาง',
         'เปลี่ยนผ้าเบรก',
         'เช็คระยะ',
+        'น้ำมันเบรก',
+        'หัวเทียน',
+        'เปลี่ยนอะไหล่เครื่อง',
+        'ล้อ',
+        'โช้คอัพ',
+        'เกียร์',
+        'แบต',
+        'น้ำมันเครื่อง',
+        'ผ้าเบรก',
+        'แบตเตอรี่',
       ],
     };
 
     try {
       final motosQuery = await userRef.collection('motos').get();
-      final List<String> motoIds = motosQuery.docs
-          .map((doc) => doc.id)
-          .toList();
+      final List<String> motoIds = [];
+      final Map<String, String> motoLabelMap = {};
+      final Map<String, int> motoDistanceMap = {};
+
+      for (final doc in motosQuery.docs) {
+        final d = doc.data();
+        motoIds.add(doc.id);
+        final brand = (d['brand'] ?? '').toString().trim();
+        final model = (d['model'] ?? '').toString().trim();
+        final plate = (d['plate'] ?? '').toString().trim();
+        final labelParts = [brand, model].where((s) => s.isNotEmpty).join(' ');
+        motoLabelMap[doc.id] = plate.isNotEmpty
+            ? '$labelParts ($plate)'
+            : labelParts;
+        motoDistanceMap[doc.id] = (d['distance'] as num?)?.toInt() ?? 0;
+      }
 
       List<Future<QuerySnapshot>> fetchTasks = [];
       List<Map<String, String>> taskMetadatas = [];
 
-      // ดึงข้อมูลทั้งหมดเหมือนที่คุณเขียนไว้
       for (var entry in notificationStructure.entries) {
         final category = entry.key;
         final types = entry.value;
@@ -284,17 +371,18 @@ class NotificationService {
       for (int i = 0; i < results.length; i++) {
         final querySnapshot = results[i];
         final metadata = taskMetadatas[i];
+        final mId = metadata['motoId'] ?? '';
 
         for (var doc in querySnapshot.docs) {
           final data = doc.data() as Map<String, dynamic>;
           data['docId'] = doc.id;
           data['type'] = metadata['type'];
           data['category'] = metadata['category'];
-          data['motoId'] = metadata['motoId'];
-
-          if (metadata['motoId']!.isNotEmpty) {
+          data['motoId'] = mId;
+          if (mId.isNotEmpty) {
+            data['motoLabel'] = motoLabelMap[mId] ?? '';
             data['docPath'] =
-                'users/$uid/motos/${metadata['motoId']}/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
+                'users/$uid/motos/$mId/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
           } else {
             data['docPath'] =
                 'users/$uid/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
@@ -303,7 +391,22 @@ class NotificationService {
         }
       }
 
-      // เรียงลำดับวันที่
+      if (motoIds.isNotEmpty) {
+        final reminderLists = await Future.wait(
+          motoIds.map(
+            (mId) => ReminderHelper.fetchMotoReminders(
+              uid: uid,
+              motoId: mId,
+              motoLabel: motoLabelMap[mId] ?? '',
+            ),
+          ),
+        );
+        for (final list in reminderLists) {
+          tempList.addAll(list);
+        }
+      }
+      tempList = ReminderHelper.deduplicateReminders(tempList);
+
       tempList.sort((a, b) {
         final Timestamp? tA = a['expiry_date'] as Timestamp?;
         final Timestamp? tB = b['expiry_date'] as Timestamp?;
@@ -313,22 +416,44 @@ class NotificationService {
         return tA.compareTo(tB);
       });
 
-      // ตั้งเวลาแจ้งเตือน (Schedule) ใหม่ทั้งหมด
       final DateTime now = DateTime.now();
       final DateTime today = DateTime(now.year, now.month, now.day);
+
       for (var data in tempList) {
+        final String type = (data['type'] ?? '').toString();
+        final String docId = (data['docId'] ?? '').toString();
+        final String mId = (data['motoId'] ?? '').toString();
+        final String? motoLabel = (data['motoLabel'] ?? data['model'])
+            ?.toString();
+
+        // 1) เช็คตามระยะกิโลเมตร (ถ้ามีการตั้ง next_km ไว้)
+        final dynamic nextKmVal = data['next_km'];
+        final int? nextKm = nextKmVal is num
+            ? nextKmVal.toInt()
+            : (nextKmVal != null ? int.tryParse(nextKmVal.toString()) : null);
+        if (nextKm != null && mId.isNotEmpty) {
+          final int currentKm = motoDistanceMap[mId] ?? 0;
+          await checkAndTriggerMileageAlert(
+            docId: docId,
+            type: type,
+            nextKm: nextKm,
+            currentKm: currentKm,
+            motoLabel: motoLabel,
+          );
+        }
+
+        // 2) เช็คตามวันครบกำหนด (ถ้ามีการตั้ง expiry_date ไว้)
         final Timestamp? expiryTimestamp = data['expiry_date'] as Timestamp?;
         if (expiryTimestamp == null) continue;
 
         final DateTime expiryDate = expiryTimestamp.toDate();
-        final DateTime expiryDay =
-            DateTime(expiryDate.year, expiryDate.month, expiryDate.day);
+        final DateTime expiryDay = DateTime(
+          expiryDate.year,
+          expiryDate.month,
+          expiryDate.day,
+        );
         final int diffDays = expiryDay.difference(today).inDays;
-        final String type = data['type'] ?? '';
-        final String docId = data['docId'] ?? '';
-        final String? motoLabel = data['motoLabel'] ?? data['model'];
 
-        // ถ้าเลยกำหนด หรือเป็นวันนี้ที่เวลาหมดอายุผ่านไปแล้ว
         if (diffDays < 0 || (diffDays == 0 && expiryDate.isBefore(now))) {
           await showOverdueNotificationOnce(
             id: '${docId}overdue'.hashCode.abs(),
@@ -351,7 +476,6 @@ class NotificationService {
             final int days = schedule['days'] as int;
             final String suffix = schedule['suffix'] as String;
 
-            // ถ้ารอบแจ้งเตือนตรงกับวันปัจจุบัน (7 วัน, 3 วัน หรือวันนี้!) -> ส่ง LINE ทันที
             if (diffDays == days) {
               await sendLineAlertOnce(
                 docId: docId,
@@ -363,7 +487,6 @@ class NotificationService {
             }
 
             DateTime scheduleTime = expiryDate.subtract(Duration(days: days));
-            // ตั้งเวลาให้แจ้งเตือนตอน 09:00 น. ของวันนั้นๆ
             scheduleTime = DateTime(
               scheduleTime.year,
               scheduleTime.month,
@@ -386,15 +509,14 @@ class NotificationService {
         }
       }
 
-      return tempList; // คืนค่าลิสต์เพื่อให้ NotificationScreen นำไปแสดงผล
+      return tempList;
     } catch (e) {
       debugPrint("Error fetching notifications: $e");
       return [];
     }
   }
 
-  /// ตรวจสอบรายการที่ใกล้หมดอายุ และส่งแจ้งเตือนสรุปเข้า LINE
-  /// [force] ถ้าเป็น true จะบังคับส่งแม้จะเคยส่งไปแล้วในวันนั้น (เหมาะสำหรับปุ่มทดสอบ)
+  /// ตรวจสอบรายการที่ใกล้ถึงกำหนด (ทั้งวันหมดอายุ และ ระยะกิโลเมตร) และส่งแจ้งเตือนสรุปเข้า LINE
   Future<Map<String, dynamic>> checkAndSendLineNotifications({
     bool force = false,
   }) async {
@@ -404,7 +526,6 @@ class NotificationService {
     }
 
     try {
-      // 1. ตรวจสอบว่าผู้ใช้ผูก LINE หรือยัง
       final userDoc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -418,7 +539,6 @@ class NotificationService {
         return {'success': false, 'message': 'ยังไม่ได้ผูกบัญชี LINE'};
       }
 
-      // 2. ตรวจสอบว่าวันนี้เคยส่งแจ้งเตือนไปหรือยัง (ส่งแค่วันละ 1 ครั้ง)
       final prefs = await SharedPreferences.getInstance();
       final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
       final lastSentDate = prefs.getString('last_line_expiry_noti_date');
@@ -432,7 +552,6 @@ class NotificationService {
         };
       }
 
-      // 3. ดึงข้อมูลรถทั้งหมดของผู้ใช้เพื่อนำมาแสดงชื่อรถ
       final motosSnapshot = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -440,6 +559,7 @@ class NotificationService {
           .get();
 
       final Map<String, String> motoLabelMap = {};
+      final Map<String, int> motoDistanceMap = {};
       final List<String> motoIds = [];
       for (var doc in motosSnapshot.docs) {
         final data = doc.data();
@@ -447,24 +567,45 @@ class NotificationService {
         final model = data['model'] ?? '';
         final plate = data['plate'] ?? '';
         motoLabelMap[doc.id] = '$brand $model ($plate)'.trim();
+        motoDistanceMap[doc.id] = (data['distance'] as num?)?.toInt() ?? 0;
         motoIds.add(doc.id);
       }
 
-      // 4. สแกนรายการแจ้งเตือนทั้งหมด (เอกสาร + บริการ)
       final Map<String, List<String>> structure = {
-        'เอกสาร': ['พ.ร.บ.', 'ภาษีประจำปี', 'ใบขับขี่', 'ตรวจสภาพรถ', 'ประกันภัย'],
-        'บริการ': ['ถ่ายน้ำมันเครื่อง', 'เปลี่ยนยาง', 'เปลี่ยนผ้าเบรก', 'เช็คระยะ'],
+        'เอกสาร': [
+          'พ.ร.บ.',
+          'ภาษีประจำปี',
+          'ใบขับขี่',
+          'ตรวจสภาพรถ',
+          'ประกันภัย',
+        ],
+        'บริการ': [
+          'ถ่ายน้ำมันเครื่อง',
+          'เปลี่ยนยาง',
+          'เปลี่ยนผ้าเบรก',
+          'เช็คระยะ',
+          'น้ำมันเบรก',
+          'หัวเทียน',
+          'เปลี่ยนอะไหล่เครื่อง',
+          'ล้อ',
+          'โช้คอัพ',
+          'เกียร์',
+          'แบต',
+          'น้ำมันเครื่อง',
+          'ผ้าเบรก',
+          'แบตเตอรี่',
+        ],
       };
 
-      final userRef =
-          FirebaseFirestore.instance.collection('users').doc(user.uid);
+      final userRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid);
       List<Future<QuerySnapshot>> tasks = [];
       List<Map<String, String>> metas = [];
 
       for (var entry in structure.entries) {
         final category = entry.key;
         for (var type in entry.value) {
-          // ระดับผู้ใช้ (เช่น ใบขับขี่)
           tasks.add(
             userRef
                 .collection('notifications')
@@ -474,7 +615,6 @@ class NotificationService {
           );
           metas.add({'category': category, 'type': type, 'motoId': ''});
 
-          // ระดับรถแต่ละคัน
           for (var motoId in motoIds) {
             tasks.add(
               userRef
@@ -491,55 +631,112 @@ class NotificationService {
       }
 
       final results = await Future.wait(tasks);
+      List<Map<String, dynamic>> combinedDocs = [];
+      for (int i = 0; i < results.length; i++) {
+        final snapshot = results[i];
+        final meta = metas[i];
+        for (var doc in snapshot.docs) {
+          final data = Map<String, dynamic>.from(
+            doc.data() as Map<String, dynamic>,
+          );
+          data['type'] = meta['type'];
+          data['category'] = meta['category'];
+          data['motoId'] = meta['motoId'] ?? '';
+          combinedDocs.add(data);
+        }
+      }
+
+      if (motoIds.isNotEmpty) {
+        final reminderLists = await Future.wait(
+          motoIds.map(
+            (mId) => ReminderHelper.fetchMotoReminders(
+              uid: user.uid,
+              motoId: mId,
+              motoLabel: motoLabelMap[mId] ?? '',
+            ),
+          ),
+        );
+        for (final list in reminderLists) {
+          combinedDocs.addAll(list);
+        }
+      }
+      combinedDocs = ReminderHelper.deduplicateReminders(combinedDocs);
+
       final DateTime now = DateTime.now();
       final DateTime today = DateTime(now.year, now.month, now.day);
       final List<Map<String, dynamic>> expiringItems = [];
 
-      for (int i = 0; i < results.length; i++) {
-        final snapshot = results[i];
-        final meta = metas[i];
+      for (final data in combinedDocs) {
+        final motoId = (data['motoId'] ?? '').toString();
+        final motoLabel = motoId.isNotEmpty ? (motoLabelMap[motoId] ?? '') : '';
 
-        for (var doc in snapshot.docs) {
-          final data = doc.data() as Map<String, dynamic>;
-          final expiryTimestamp = data['expiry_date'] as Timestamp?;
-          if (expiryTimestamp == null) continue;
-
+        final expiryTimestamp = data['expiry_date'] as Timestamp?;
+        int? diffDays;
+        String dateStr = '';
+        if (expiryTimestamp != null) {
           final expiryDate = expiryTimestamp.toDate();
-          final expiryDay =
-              DateTime(expiryDate.year, expiryDate.month, expiryDate.day);
-          final diffDays = expiryDay.difference(today).inDays;
-
-          // แจ้งเตือนเมื่อ:
-          // - เลยกำหนดแล้ว (ไม่เกิน 7 วันย้อนหลัง)
-          // - หรือกำลังจะหมดอายุในอีก 7 วันข้างหน้า
-          if (diffDays <= 7 && diffDays >= -7) {
-            String statusText;
-            if (diffDays < 0) {
-              statusText = '⚠️ เลยกำหนดแล้ว ${diffDays.abs()} วัน';
-            } else if (diffDays == 0) {
-              statusText = '🚨 ถึงกำหนดวันนี้!';
-            } else {
-              statusText = '⏳ อีก $diffDays วัน';
-            }
-
-            final motoId = meta['motoId'] ?? '';
-            final motoLabel =
-                motoId.isNotEmpty ? (motoLabelMap[motoId] ?? '') : '';
-
-            expiringItems.add({
-              'type': meta['type'],
-              'category': meta['category'],
-              'motoLabel': motoLabel,
-              'expiryDate': expiryDate,
-              'dateStr': DateFormat('dd/MM/yyyy').format(expiryDate),
-              'diffDays': diffDays,
-              'statusText': statusText,
-            });
-          }
+          final expiryDay = DateTime(
+            expiryDate.year,
+            expiryDate.month,
+            expiryDate.day,
+          );
+          diffDays = expiryDay.difference(today).inDays;
+          dateStr = DateFormat('dd/MM/yyyy').format(expiryDate);
         }
+
+        final dynamic nextKmVal = data['next_km'];
+        final int? nextKm = nextKmVal is num
+            ? nextKmVal.toInt()
+            : (nextKmVal != null ? int.tryParse(nextKmVal.toString()) : null);
+        final int? kmLeft = (nextKm != null && motoId.isNotEmpty)
+            ? (nextKm - (motoDistanceMap[motoId] ?? 0))
+            : null;
+
+        final bool dateMatched =
+            diffDays != null && diffDays <= 7 && diffDays >= -7;
+        final bool kmMatched = kmLeft != null && kmLeft <= 500;
+
+        if (!dateMatched && !kmMatched) continue;
+
+        String statusText;
+        int sortPriority;
+
+        if (kmMatched && (!dateMatched || kmLeft < 0)) {
+          if (kmLeft < 0) {
+            statusText =
+                '⚠️ เกินระยะ ${NumberFormat('#,###').format(kmLeft.abs())} กม. (กำหนด ${NumberFormat('#,###').format(nextKm)} กม.)';
+            sortPriority = -100 - kmLeft.abs();
+          } else if (kmLeft == 0) {
+            statusText =
+                '🚨 ถึงระยะ ${NumberFormat('#,###').format(nextKm)} กม. พอดี!';
+            sortPriority = 0;
+          } else {
+            statusText =
+                '🔧 อีก ${NumberFormat('#,###').format(kmLeft)} กม. ถึงรอบ (${NumberFormat('#,###').format(nextKm)} กม.)';
+            sortPriority = (kmLeft / 50).round();
+          }
+        } else {
+          final d = diffDays!;
+          if (d < 0) {
+            statusText = '⚠️ เลยกำหนดแล้ว ${d.abs()} วัน';
+          } else if (d == 0) {
+            statusText = '🚨 ถึงกำหนดวันนี้!';
+          } else {
+            statusText = '⏳ อีก $d วัน';
+          }
+          sortPriority = d;
+        }
+
+        expiringItems.add({
+          'type': data['type'],
+          'category': data['category'],
+          'motoLabel': motoLabel,
+          'dateStr': dateStr,
+          'diffDays': sortPriority,
+          'statusText': statusText,
+        });
       }
 
-      // เรียงลำดับ: รายการที่ด่วนที่สุดขึ้นก่อน
       expiringItems.sort(
         (a, b) => (a['diffDays'] as int).compareTo(b['diffDays'] as int),
       );
@@ -547,12 +744,11 @@ class NotificationService {
       if (expiringItems.isEmpty) {
         return {
           'success': true,
-          'message': 'ไม่มีรายการที่ใกล้หมดอายุใน 7 วันนี้ 🎉',
+          'message': 'ไม่มีรายการที่ใกล้ถึงกำหนดใน 7 วัน หรือ 500 กม. นี้ 🎉',
           'count': 0,
         };
       }
 
-      // 5. ส่งข้อความสรุปเข้า LINE
       final sentSuccess = await LineNotificationService.sendExpirationSummary(
         lineUserId: lineUserId,
         items: expiringItems,

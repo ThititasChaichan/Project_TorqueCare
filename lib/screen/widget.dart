@@ -66,9 +66,11 @@ class _ExpandableFabState extends State<ExpandableFab>
     IconData icon,
     String text,
     int index,
-    AppColors colors,
-  ) {
-    final iconColor = index == 0 ? colors.docBadge : colors.serviceBadge;
+    AppColors colors, {
+    Color? customColor,
+  }) {
+    final iconColor =
+        customColor ?? (index == 0 ? colors.docBadge : colors.serviceBadge);
 
     return SlideTransition(
       position: _animations[index],
@@ -87,7 +89,7 @@ class _ExpandableFabState extends State<ExpandableFab>
               border: Border.all(color: Colors.grey.shade200),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
+                  color: Colors.black.withValues(alpha: 0.08),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),
@@ -99,7 +101,7 @@ class _ExpandableFabState extends State<ExpandableFab>
                 Container(
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    color: iconColor.withOpacity(0.12),
+                    color: iconColor.withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(icon, size: 20, color: iconColor),
@@ -138,7 +140,7 @@ class _ExpandableFabState extends State<ExpandableFab>
             onTap: _toggleMenu,
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-              child: Container(color: Colors.black.withOpacity(0.3)),
+              child: Container(color: Colors.black.withValues(alpha: 0.3)),
             ),
           ),
 
@@ -156,6 +158,7 @@ class _ExpandableFabState extends State<ExpandableFab>
                   item["text"],
                   index,
                   colors,
+                  customColor: item["color"] as Color?,
                 );
               }),
             ),

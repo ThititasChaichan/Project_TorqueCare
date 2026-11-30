@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_theme.dart';
 import 'addEvent.dart';
+import 'empty_state_card.dart';
 import 'package:moto/moto_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -15,73 +16,125 @@ class EventScreen extends StatefulWidget {
 
 class _EventScreenState extends State<EventScreen> {
   String? _lastMotoId;
-  @override
-  Map<String, dynamic>? eventData;
-  Future<List<Map<String, dynamic>>> fetchMotoEvent(String motoId) async {
-    final user = FirebaseAuth.instance.currentUser;
-    final snapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user?.uid)
-        .collection('motos')
-        .doc(motoId)
-        .collection('events')
-        .get();
-    return snapshot.docs.map((doc) {
-      final data = Map<String, dynamic>.from(
-        doc.data() as Map<String, dynamic>,
-      );
-      data['id'] = doc.id; // เพิ่ม document id เข้าไป
-      return data;
-    }).toList();
-  }
+  bool _initialized = false;
+  bool _isLoading = true;
+  int _fetchSeq = 0;
+  List<Map<String, dynamic>> _events = [];
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-
-    // ดึง motoId ปัจจุบัน
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id'];
-
-    // ถ้า motoId เปลี่ยน → ดึงข้อมูลใหม่
-    if (motoId != _lastMotoId) {
+    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
+        ?.toString();
+    if (!_initialized || motoId != _lastMotoId) {
+      _initialized = true;
       _lastMotoId = motoId;
-      if (motoId != null) {
-        fetchMotoEvent(motoId).then((data) {
-          setState(() => eventData = data.isNotEmpty ? data[0] : null);
+      _loadEvents(motoId);
+    }
+  }
+
+  Future<void> _loadEvents([String? targetMotoId]) async {
+    final int seq = ++_fetchSeq;
+    final motoId =
+        targetMotoId ??
+        context.read<MotoProvider>().selectedMoto?['id']?.toString();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    if (uid == null || motoId == null || motoId.isEmpty) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() {
+          _events = [];
+          _isLoading = false;
         });
-      } else {
-        setState(() => eventData = null);
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _events = [];
+      });
+    }
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('motos')
+          .doc(motoId)
+          .collection('events')
+          .get();
+
+      if (!mounted || seq != _fetchSeq) return;
+
+      final list = snapshot.docs.map((doc) {
+        final data = Map<String, dynamic>.from(doc.data());
+        data['id'] = doc.id;
+        return data;
+      }).toList();
+
+      setState(() {
+        _events = list;
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Error fetching moto events: $e');
+      if (mounted && seq == _fetchSeq) {
+        setState(() => _isLoading = false);
       }
     }
   }
 
-  void initState() {
-    super.initState();
+  Future<void> _openAddEvent() async {
+    final moto = context.read<MotoProvider>().selectedMoto;
+    if (moto == null || moto['id'] == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('กรุณาเลือกรถก่อนเพิ่มกิจกรรม')),
+      );
+      return;
+    }
+    final saved = await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => Addevent(existingData: moto)),
+    );
+    if (saved == true && mounted) {
+      _loadEvents(moto['id']?.toString());
+    }
   }
 
-  Widget _buildMenuItem(IconData icon, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.black, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.15),
-            blurRadius: 6,
-            offset: const Offset(2, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 22, color: Colors.black87),
-          const SizedBox(width: 8),
-          Text(
-            text,
-            style: const TextStyle(fontSize: 16, color: Colors.black87),
+  void _showEventDetailDialog(Map<String, dynamic> eventItem) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(eventItem['title']?.toString() ?? 'กิจกรรม'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.calendar_today_rounded,
+                  size: 14,
+                  color: Colors.grey[600],
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'วันที่: ${eventItem['date'] ?? '-'}',
+                  style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(eventItem['detail']?.toString() ?? '-'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('ปิด'),
           ),
         ],
       ),
@@ -91,99 +144,129 @@ class _EventScreenState extends State<EventScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = context.watch<ThemeProvider>().colors;
+    final selectedMoto = context.watch<MotoProvider>().selectedMoto;
+    final hasMoto = selectedMoto != null && selectedMoto['id'] != null;
+
     return Scaffold(
+      backgroundColor: colors.background,
       body: Stack(
         children: [
-          // เนื้อหาหลัก
-          FutureBuilder<List<Map<String, dynamic>>>(
-            future: fetchMotoEvent(
-              context.read<MotoProvider>().selectedMoto?['id'] ?? '',
-            ),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return Center(child: UiverseLoader());
-              }
-
-              final motos = snapshot.data ?? [];
-
-              if (motos.isEmpty) {
-                return Center(
-                  child: const Text(
-                    'ยังไม่มีข้อมูลประวัติเหตุการณ์',
-                    style: TextStyle(fontSize: 18, color: Colors.grey),
-                  ),
-                );
-              }
-              return ListView.builder(
-                padding: const EdgeInsets.all(16),
-                itemCount: motos.length,
-                itemBuilder: (context, index) {
-                  final moto = motos[index];
-
-                  return Card(
-                    margin: const EdgeInsets.symmetric(vertical: 8),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+          RefreshIndicator(
+            color: colors.primary,
+            backgroundColor: colors.surface,
+            onRefresh: () => _loadEvents(selectedMoto?['id']?.toString()),
+            child: _isLoading
+                ? Center(child: UiverseLoader())
+                : _events.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
                     ),
-                    child: ListTile(
-                      title: Text(
-                        moto['title'] ?? 'ไม่ทราบยี่ห้อ',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w500,
-                        ),
+                    padding: const EdgeInsets.fromLTRB(20, 32, 20, 96),
+                    children: [
+                      AppEmptyStateCard(
+                        colors: colors,
+                        icon: Icons.event_note_rounded,
+                        title: hasMoto
+                            ? 'ยังไม่มีบันทึกกิจกรรมของรถคันนี้'
+                            : 'ยังไม่ได้เลือกจักรยานยนต์',
+                        subtitle: hasMoto
+                            ? 'จดบันทึกเหตุการณ์สำคัญของรถคุณ เช่น ออกทริปเดินทาง การแต่งรถ อุบัติเหตุ หรือเรื่องราวสำคัญไว้ย้อนดูได้ทุกเมื่อ'
+                            : 'กรุณาเลือกรถจักรยานยนต์จากแถบด้านบนเพื่อดูหรือเพิ่มบันทึกกิจกรรม',
+                        actionLabel: hasMoto ? 'บันทึกกิจกรรมแรก' : null,
+                        actionIcon: Icons.add_rounded,
+                        onAction: hasMoto ? _openAddEvent : null,
                       ),
-                      subtitle: Text(moto['detail'] ?? 'ไม่ทราบรายละเอียด'),
-                      onTap: () {
-                        context.read<MotoProvider>().setMoto(moto);
-                      },
-                      trailing: Container(
-                        padding: const EdgeInsets.only(left: 20.0),
-                        child: Text(
-                          moto['date'] ?? '-',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Colors.grey,
+                    ],
+                  )
+                : ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                    itemCount: _events.length,
+                    itemBuilder: (context, index) {
+                      final eventItem = _events[index];
+
+                      return Card(
+                        elevation: 0,
+                        color: colors.surface,
+                        margin: const EdgeInsets.symmetric(vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: Colors.grey.withValues(alpha: 0.15),
                           ),
                         ),
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-
-          Positioned(
-            right: 16,
-            bottom: 40,
-            child: FloatingActionButton(
-              onPressed: () {
-                final moto = context.read<MotoProvider>().selectedMoto;
-                if (moto == null || moto['id'] == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('กรุณาเลือกรถก่อนเพิ่มเหตุการณ์'),
-                    ),
-                  );
-                  return;
-                }
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => Addevent(existingData: moto),
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          leading: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: colors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: Icon(
+                              Icons.bookmark_rounded,
+                              color: colors.primary,
+                              size: 22,
+                            ),
+                          ),
+                          title: Text(
+                            eventItem['title']?.toString() ?? 'ไม่ระบุหัวข้อ',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              eventItem['detail']?.toString() ??
+                                  'ไม่ทราบรายละเอียด',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          onTap: () => _showEventDetailDialog(eventItem),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              eventItem['date']?.toString() ?? '-',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey[700],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-              backgroundColor: colors.primary,
-              foregroundColor: Colors.white,
-              elevation: 4,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Icon(Icons.add, size: 28),
-            ),
           ),
+          if (_events.isNotEmpty)
+            Positioned(
+              right: 16,
+              bottom: 40,
+              child: FloatingActionButton(
+                backgroundColor: colors.primary,
+                foregroundColor: Colors.white,
+                onPressed: _openAddEvent,
+                child: const Icon(Icons.add),
+              ),
+            ),
         ],
       ),
     );

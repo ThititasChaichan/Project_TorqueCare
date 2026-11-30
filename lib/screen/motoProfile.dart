@@ -3,10 +3,12 @@ import 'package:moto/screen/BaseLayout.dart';
 import 'package:moto/screen/home.dart';
 import 'addMoto.dart';
 import 'editMoto.dart';
+import 'empty_state_card.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
 import 'package:moto/moto_provider.dart';
+import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
 
 void main() {
@@ -31,7 +33,9 @@ class Motoprofile extends StatelessWidget {
 }
 
 class MotoProfilePage extends StatefulWidget {
-  const MotoProfilePage({super.key});
+  final bool allowBack;
+
+  const MotoProfilePage({super.key, this.allowBack = false});
 
   @override
   State<MotoProfilePage> createState() => _MotoProfilePageState();
@@ -52,7 +56,7 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
         .get();
 
     return snapshot.docs.map((doc) {
-      final data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>);
+      final data = Map<String, dynamic>.from(doc.data());
       data['id'] = doc.id;
       return data;
     }).toList();
@@ -62,41 +66,79 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
   Widget build(BuildContext context) {
     final colors = context.watch<ThemeProvider>().colors;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      appBar: AppBar(
-        title: const Text(
-          'ข้อมูลจักรยานยนต์ของฉัน',
-          style: TextStyle(fontWeight: FontWeight.w500),
+    return PopScope(
+      canPop: widget.allowBack,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          title: const Text(
+            'ข้อมูลจักรยานยนต์ของฉัน',
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: colors.appBarBg,
+          foregroundColor: Colors.white,
+          centerTitle: true,
+          elevation: 1,
+          leading: widget.allowBack
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_rounded),
+                  onPressed: () => Navigator.pop(context),
+                )
+              : null,
         ),
-        backgroundColor: colors.appBarBg,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        elevation: 1,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_rounded),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      body: Center(
+      body: RefreshIndicator(
+        color: colors.primary,
+        backgroundColor: colors.surface,
+        onRefresh: () async {
+          setState(() {});
+        },
         child: FutureBuilder<List<Map<String, dynamic>>>(
           future: fetchMotoData(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const CircularProgressIndicator();
+              return const Center(child: CircularProgressIndicator());
             }
 
             final motos = snapshot.data ?? [];
 
             if (motos.isEmpty) {
-              return const Text(
-                'ยังไม่มีข้อมูลจักรยานยนต์',
-                style: TextStyle(fontSize: 18, color: Colors.grey),
+              return ListView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 40, 20, 96),
+                children: [
+                  AppEmptyStateCard(
+                    colors: colors,
+                    icon: Icons.two_wheeler_rounded,
+                    title: 'ยังไม่มีข้อมูลจักรยานยนต์ของคุณ',
+                    subtitle:
+                        'เพิ่มรถคันโปรดเพื่อเริ่มใช้งานตารางเช็คระยะเฉพาะรุ่น แจ้งเตือนต่อเอกสาร และสรุปค่าใช้จ่ายการดูแลครบในที่เดียว',
+                    actionLabel: 'เพิ่มจักรยานยนต์คันแรก',
+                    actionIcon: Icons.add_rounded,
+                    onAction: () async {
+                      final result =
+                          await Navigator.push<Map<String, dynamic>>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const AddMotoPage(),
+                            ),
+                          );
+                      if (result != null && mounted) {
+                        setState(() => motoData = result);
+                      }
+                    },
+                  ),
+                ],
               );
             }
 
             return ListView.builder(
-              padding: const EdgeInsets.all(16),
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
               itemCount: motos.length,
               itemBuilder: (context, index) {
                 final moto = motos[index];
@@ -120,17 +162,18 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
                       ),
                     ),
                     subtitle: Text(
-                      'รุ่น: ${moto['model'] ?? '-'} (${moto['year'] ?? '-'})\nทะเบียน: ${moto['plate'] ?? '-'}',
+                      'รุ่น: ${moto['model'] ?? '-'}${moto['variant'] != null && moto['variant'].toString().isNotEmpty ? ' • ${moto['variant']}' : ''} (${moto['year'] ?? '-'})\nทะเบียน: ${formatPlateWithProvince(moto['plate'], moto['plateProvince'])}',
                     ),
                     onTap: () {
                       context.read<MotoProvider>().setMoto(moto);
 
-                      Navigator.push(
+                      Navigator.pushAndRemoveUntil(
                         context,
                         MaterialPageRoute(
                           builder: (_) =>
                               BaseLayout(body: HomeScreen(), activeIndex: 0),
                         ),
+                        (route) => false,
                       );
                     },
                     trailing: Container(
@@ -141,9 +184,8 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
                           size: 28,
                           color: colors.primary,
                         ),
-                        onPressed: () {
-                          context.read<MotoProvider>().setMoto(moto);
-                          Navigator.push(
+                        onPressed: () async {
+                          await Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (_) => EditMotoPage(
@@ -152,6 +194,7 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
                               ),
                             ),
                           );
+                          if (mounted) setState(() {});
                         },
                       ),
                     ),
@@ -184,7 +227,8 @@ class _MotoProfilePageState extends State<MotoProfilePage> {
         },
         child: const Icon(Icons.add),
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+        floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      ),
     );
   }
 }

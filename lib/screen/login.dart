@@ -1,11 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:moto/screen/motoProfile.dart';
-import 'package:moto/screen/registerPage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter_line_sdk/flutter_line_sdk.dart';
-import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:moto/screen/motoProfile.dart';
+import 'package:moto/screen/registerPage.dart';
 
 class LoginField extends StatefulWidget {
   const LoginField({super.key});
@@ -14,60 +14,60 @@ class LoginField extends StatefulWidget {
 }
 
 class _LoginFieldState extends State<LoginField> {
+  static const Color _brandGreen = Color(0xFF157347);
+
   final _formKey = GlobalKey<FormState>();
   final _userController = TextEditingController();
   final _passController = TextEditingController();
   bool _loading = false;
+  bool _obscurePassword = true;
 
   Future<void> _loginWithLine() async {
     try {
-      // Login with LINE SDK
       final result = await LineSDK.instance.login();
       final accessToken = result.accessToken.value;
-      final profile = result.userProfile;
 
-      // ส่ง LINE token ไปยัง Cloud Function เพื่อแปลงเป็น Firebase Custom Token
       final response = await http.post(
         Uri.parse('YOUR_CLOUD_FUNCTION_URL'),
         body: {'lineAccessToken': accessToken},
       );
 
       if (response.statusCode == 200) {
-        // รับ Firebase Custom Token จาก Cloud Function
         final firebaseToken = json.decode(response.body)['firebaseToken'];
-
-        // Sign in to Firebase with custom token
         await FirebaseAuth.instance.signInWithCustomToken(firebaseToken);
 
         if (mounted) {
-          Navigator.pushReplacement(
+          Navigator.pushAndRemoveUntil(
             context,
             MaterialPageRoute(builder: (_) => const MotoProfilePage()),
+            (route) => false,
           );
         }
       } else {
         throw Exception('Failed to get Firebase token');
       }
     } catch (e) {
-      print('Login failed: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login failed: $e')),
-      );
+      debugPrint('Login failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Login failed: $e')));
+      }
     }
   }
 
   Future<void> signInWithLineToken(String firebaseToken) async {
     try {
-      // sign in กับ Firebase ด้วย Custom Token
       await FirebaseAuth.instance.signInWithCustomToken(firebaseToken);
-      print('เข้าสู่ระบบ Firebase สำเร็จ');
+      debugPrint('เข้าสู่ระบบ Firebase สำเร็จ');
     } catch (e) {
-      print('เข้าสู่ระบบ Firebase ล้มเหลว: $e');
+      debugPrint('เข้าสู่ระบบ Firebase ล้มเหลว: $e');
     }
   }
 
   Future<void> _loginWithEmail() async {
     if (!_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
     setState(() => _loading = true);
     try {
       await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -75,24 +75,230 @@ class _LoginFieldState extends State<LoginField> {
         password: _passController.text,
       );
       if (mounted) {
-        Navigator.pushReplacementNamed(context, '/home');
-
-        // MaterialPageRoute(builder: (context) => const Motoprofile());
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const MotoProfilePage()),
+          (route) => false,
+        );
       }
     } on FirebaseAuthException catch (e) {
       String msg = 'เข้าสู่ระบบไม่สำเร็จ';
       if (e.code == 'user-not-found') {
-        msg = 'ไม่พบผู้ใช้นี้';
-      } else if (e.code == 'wrong-password') {
-        msg = 'รหัสผ่านไม่ถูกต้อง';
+        msg = 'ไม่พบบัญชีผู้ใช้นี้';
+      } else if (e.code == 'wrong-password' || e.code == 'invalid-credential') {
+        msg = 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+      } else if (e.code == 'too-many-requests') {
+        msg = 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
       }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(msg)));
+      }
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
-    setState(() => _loading = false);
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    FocusScope.of(context).unfocus();
+    final emailCtrl = TextEditingController(text: _userController.text.trim());
+    String? errorText;
+    bool sending = false;
+
+    final String? sentToEmail = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+            return Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+              ),
+              padding: EdgeInsets.fromLTRB(24, 14, 24, bottomInset + 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: _brandGreen.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.lock_reset_rounded,
+                          color: _brandGreen,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'ลืมรหัสผ่านใช่ไหม?',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'กรอกอีเมลที่ใช้สมัครเพื่อรับลิงก์ตั้งรหัสผ่านใหม่',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  TextField(
+                    controller: emailCtrl,
+                    autofocus: emailCtrl.text.isEmpty,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: _buildInputDecoration(
+                      label: 'อีเมลของคุณ',
+                      hint: 'example@email.com',
+                      prefixIcon: Icons.email_outlined,
+                    ).copyWith(errorText: errorText),
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _brandGreen,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: sending
+                          ? null
+                          : () async {
+                              final email = emailCtrl.text.trim();
+                              if (email.isEmpty) {
+                                setModalState(
+                                  () => errorText = 'กรุณากรอกอีเมล',
+                                );
+                                return;
+                              }
+                              if (!RegExp(
+                                r'^[^@]+@[^@]+\.[^@]+',
+                              ).hasMatch(email)) {
+                                setModalState(
+                                  () => errorText = 'รูปแบบอีเมลไม่ถูกต้อง',
+                                );
+                                return;
+                              }
+
+                              setModalState(() {
+                                sending = true;
+                                errorText = null;
+                              });
+
+                              try {
+                                await FirebaseAuth.instance
+                                    .sendPasswordResetEmail(email: email);
+                                if (ctx.mounted) {
+                                  Navigator.of(ctx).pop(email);
+                                }
+                              } on FirebaseAuthException catch (e) {
+                                String errMsg =
+                                    'ไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้';
+                                if (e.code == 'user-not-found') {
+                                  errMsg = 'ไม่พบบัญชีที่ใช้อีเมลนี้ในระบบ';
+                                } else if (e.code == 'invalid-email') {
+                                  errMsg = 'รูปแบบอีเมลไม่ถูกต้อง';
+                                } else if (e.code == 'too-many-requests') {
+                                  errMsg =
+                                      'ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่';
+                                }
+                                if (ctx.mounted) {
+                                  setModalState(() {
+                                    sending = false;
+                                    errorText = errMsg;
+                                  });
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() {
+                                    sending = false;
+                                    errorText = 'เกิดข้อผิดพลาด: $e';
+                                  });
+                                }
+                              }
+                            },
+                      child: sending
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text(
+                              'ส่งลิงก์ตั้งรหัสผ่านใหม่',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (sentToEmail != null && mounted) {
+      _userController.text = sentToEmail;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ $sentToEmail แล้ว (โปรดเช็คกล่องจดหมายและ Junk/Spam)',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _signInWithGoogle() async {
@@ -107,15 +313,18 @@ class _LoginFieldState extends State<LoginField> {
       );
       await FirebaseAuth.instance.signInWithCredential(credential);
       if (mounted) {
-        Navigator.pushReplacement(
+        Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (context) => const MotoProfilePage()),
+          MaterialPageRoute(builder: (_) => const MotoProfilePage()),
+          (route) => false,
         );
       }
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Google Sign-In ล้มเหลว: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Google Sign-In ล้มเหลว: $e')));
+      }
     }
   }
 
@@ -126,193 +335,330 @@ class _LoginFieldState extends State<LoginField> {
     super.dispose();
   }
 
+  InputDecoration _buildInputDecoration({
+    required String label,
+    required String hint,
+    required IconData prefixIcon,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      labelStyle: TextStyle(color: Colors.grey[700], fontSize: 14),
+      hintStyle: TextStyle(color: Colors.grey[400], fontSize: 13.5),
+      prefixIcon: Icon(prefixIcon, color: _brandGreen, size: 20),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: const Color(0xFFF4F6F8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: _brandGreen, width: 2),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.4),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 2),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color.fromARGB(255, 33, 165, 0),
-      body: SingleChildScrollView(
-        child: Center(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 60),
-                SizedBox(
-                  width: 320,
-                  child: TextFormField(
-                    controller: _userController,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      labelText: 'Email',
-                      counterStyle: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                      ),
-                      labelStyle: const TextStyle(color: Colors.white),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(30),
-                        borderSide: const BorderSide(
-                          color: Colors.white,
-                          width: 2,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: const BorderSide(
-                          color: Colors.white,
-                          width: 3.0,
-                        ),
-                      ),
+    return Form(
+      key: _formKey,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // กลุ่มเนื้อหาหลักของการ์ด
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'เข้าสู่ระบบ',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF111827),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'เข้าสู่ระบบเพื่อจัดการข้อมูลและเช็คระยะรถคู่ใจของคุณ',
+                style: TextStyle(fontSize: 13.5, color: Colors.grey[600]),
+              ),
+              const SizedBox(height: 22),
+
+              // ช่อง Email
+              TextFormField(
+                controller: _userController,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                style: const TextStyle(
+                  color: Color(0xFF111827),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+                decoration: _buildInputDecoration(
+                  label: 'อีเมล (Email)',
+                  hint: 'example@email.com',
+                  prefixIcon: Icons.email_outlined,
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) {
+                    return 'กรุณากรอกอีเมล';
+                  }
+                  if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v.trim())) {
+                    return 'รูปแบบอีเมลไม่ถูกต้อง';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 14),
+
+              // ช่อง Password
+              TextFormField(
+                controller: _passController,
+                obscureText: _obscurePassword,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _loginWithEmail(),
+                style: const TextStyle(
+                  color: Color(0xFF111827),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+                decoration: _buildInputDecoration(
+                  label: 'รหัสผ่าน (Password)',
+                  hint: 'กรอกรหัสผ่านของคุณ',
+                  prefixIcon: Icons.lock_outline_rounded,
+                  suffixIcon: IconButton(
+                    tooltip: _obscurePassword ? 'แสดงรหัสผ่าน' : 'ซ่อนรหัสผ่าน',
+                    icon: Icon(
+                      _obscurePassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      color: Colors.grey[600],
+                      size: 20,
                     ),
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) {
-                        return 'กรุณากรอกอีเมล';
-                      }
-                      if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v)) {
-                        return 'รูปแบบอีเมลไม่ถูกต้อง';
-                      }
-                      return null;
+                    onPressed: () {
+                      setState(() => _obscurePassword = !_obscurePassword);
                     },
                   ),
                 ),
-                SizedBox(height: 20),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: 320,
-                  child: TextFormField(
-                    controller: _passController,
-                    obscureText: true,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      counterStyle: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                      ),
-                      labelText: 'Password',
-                      labelStyle: const TextStyle(color: Colors.white),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(30),
-                        borderSide: const BorderSide(
-                          color: Colors.white,
-                          width: 2.0,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: const BorderSide(
-                          color: Colors.white,
-                          width: 3.0,
-                        ),
-                      ),
+                validator: (v) =>
+                    v == null || v.isEmpty ? 'กรุณากรอกรหัสผ่าน' : null,
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _showForgotPasswordDialog,
+                  style: TextButton.styleFrom(
+                    foregroundColor: _brandGreen,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
                     ),
-                    validator: (v) =>
-                        v == null || v.isEmpty ? 'กรุณากรอกรหัสผ่าน' : null,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                ),
-                const SizedBox(height: 30),
-                SizedBox(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.white, width: 2),
+                  child: const Text(
+                    'ลืมรหัสผ่าน?',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
                     ),
-                    onPressed: _loading ? null : _loginWithEmail,
-                    child: _loading
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text(
-                            'Login',
-                            style: TextStyle(color: Colors.white, fontSize: 20),
-                          ),
                   ),
-                ),
-                const SizedBox(height: 30),
-                Stack(
-                  children: [
-                    const Divider(height: 30, color: Colors.white),
-                    SizedBox(
-                      child: Align(
-                        alignment: Alignment.center,
-                        child: Container(
-                          color: const Color.fromARGB(255, 33, 165, 0),
-                          width: 40,
-                          child: const Center(
-                            child: Text(
-                              'or',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      onPressed: _signInWithGoogle,
-                      icon: Image.asset(
-                        'assets/Google_Rounded_Solid_Light_icon.png',
-                        height: 48,
-                        width: 48,
-                      ),
-                      splashRadius: 28,
-                    ),
-                    const SizedBox(width: 32),
-                    IconButton(
-                      onPressed: _loginWithLine,
-                      icon: Image.asset(
-                        'assets/Line_Rounded_Solid_Light_icon.png',
-                        height: 48,
-                        width: 48,
-                      ),
-                      splashRadius: 28,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 40),
-              ],
-            ),
-          ),
-        ),
-      ),
-      bottomNavigationBar: Container(
-        color: const Color.fromARGB(255, 33, 165, 0),
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text(
-              'ยังไม่มีบัญชี? ',
-              style: TextStyle(color: Colors.white, fontSize: 16),
-            ),
-            GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const RegisterPage()),
-                );
-              },
-              child: const Text(
-                'ลงทะเบียน ตอนนี้!',
-                style: TextStyle(
-                  color: Color.fromARGB(255, 255, 255, 255),
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  decoration: TextDecoration.underline,
                 ),
               ),
+              const SizedBox(height: 12),
+
+              // ปุ่มเข้าสู่ระบบหลัก
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _brandGreen,
+                    foregroundColor: Colors.white,
+                    elevation: 3,
+                    shadowColor: _brandGreen.withValues(alpha: 0.35),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _loading ? null : _loginWithEmail,
+                  child: _loading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'เข้าสู่ระบบ',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 22),
+
+              // เส้นคั่นทางเลือกอื่น
+              Row(
+                children: [
+                  Expanded(
+                    child: Divider(color: Colors.grey[300], thickness: 1),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      'หรือเข้าสู่ระบบด้วย',
+                      style: TextStyle(
+                        color: Colors.grey[500],
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Divider(color: Colors.grey[300], thickness: 1),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // ปุ่ม Social Login คู่ซ้าย-ขวา สมดุลเต็มความกว้างการ์ด
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: OutlinedButton(
+                        onPressed: _signInWithGoogle,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1F2937),
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(
+                            color: Color(0xFFD1D5DB),
+                            width: 1.2,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Image.asset(
+                              'assets/Google_Rounded_Solid_icon.png',
+                              height: 22,
+                              width: 22,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Google',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: _loginWithLine,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF06C755),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Image.asset(
+                              'assets/Line_Rounded_Solid_Light_icon.png',
+                              height: 24,
+                              width: 24,
+                            ),
+                            const SizedBox(width: 6),
+                            const Text(
+                              'LINE',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          // ส่วนท้ายยึดติดด้านล่างสุดของการ์ดขาว (ไม่ปล่อยพื้นที่ด้านล่างโล่ง)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'ยังไม่มีบัญชีใช่ไหม? ',
+                    style: TextStyle(color: Colors.grey[700], fontSize: 14),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      FocusScope.of(context).unfocus();
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const RegisterPage()),
+                      );
+                    },
+                    child: const Text(
+                      'สมัครสมาชิกใหม่',
+                      style: TextStyle(
+                        color: _brandGreen,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

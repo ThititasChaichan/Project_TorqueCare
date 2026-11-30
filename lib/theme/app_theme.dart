@@ -92,17 +92,17 @@ class AppColors {
     primaryLight: Color(0xFF1F3D33),
     secondary: Color(0xFF1E232A),
     secondaryDark: Color(0xFF15181D),
-    accent: Color(0xFFFFB300),
-    accentGlow: Color(0xFFFFC107),
-    animatedBar: Color(0xFFFFB300), // สีทองเรืองรองวิ่งใต้ไอคอน
-    bottomBarBg: Color(0xFF1A1D24), // ดำเนวีหรูหรา กลมกลืน ไม่โดดขัดตา
+    accent: Colors.transparent,
+    accentGlow: Colors.transparent,
+    animatedBar: Color(0xFF283927), // สีทองเรืองรองวิ่งใต้ไอคอน
+    bottomBarBg: Color(0xFF3A4D39), // ดำเนวีหรูหรา กลมกลืน ไม่โดดขัดตา
     bottomBarActive: Color(0xFFFFB300),
-    bottomBarInactive: Color(0xFF8A93A0),
+    bottomBarInactive: Color(0xFF739072),
     appBarBg: Color(0xFF1F3D33),
     appBarText: Colors.white,
     docBadge: Color(0xFF007A35),
     serviceBadge: Color(0xFF0057A8),
-    scaffoldBg: Color(0xFFF5F6F8),
+    scaffoldBg: Color(0xFFc9c0a9),
     cardBg: Colors.white,
     textPrimary: Color(0xFF1E232A),
     textSecondary: Color(0xFF6B7280),
@@ -261,12 +261,11 @@ class AppColors {
 class ThemeProvider extends ChangeNotifier {
   static const String _prefKey = 'selected_app_theme_preset';
 
-  AppThemePreset _currentPreset = AppThemePreset.racingCrimson;
-  AppColors _colors = AppColors.racingCrimson;
+  AppThemePreset _currentPreset = AppThemePreset.defaultGreen;
 
   AppThemePreset get currentPreset => _currentPreset;
-  AppColors get colors => _colors;
-  AppColors get currentTheme => _colors;
+  AppColors get colors => AppColors.fromPreset(_currentPreset);
+  AppColors get currentTheme => colors;
 
   ThemeProvider() {
     _loadThemeFromPrefs();
@@ -278,7 +277,6 @@ class ThemeProvider extends ChangeNotifier {
       final savedIndex = prefs.getInt(_prefKey);
       if (savedIndex != null && savedIndex >= 0 && savedIndex < AppThemePreset.values.length) {
         _currentPreset = AppThemePreset.values[savedIndex];
-        _colors = AppColors.fromPreset(_currentPreset);
         notifyListeners();
       }
     } catch (e) {
@@ -289,7 +287,6 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> setTheme(AppThemePreset preset) async {
     if (_currentPreset == preset) return;
     _currentPreset = preset;
-    _colors = AppColors.fromPreset(preset);
     notifyListeners();
 
     try {
@@ -305,25 +302,25 @@ class ThemeProvider extends ChangeNotifier {
     return ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: _colors.primary,
-        primary: _colors.primary,
-        secondary: _colors.secondary,
-        tertiary: _colors.accent,
-        surface: _colors.cardBg,
+        seedColor: colors.primary,
+        primary: colors.primary,
+        secondary: colors.secondary,
+        tertiary: colors.accent,
+        surface: colors.cardBg,
       ),
-      scaffoldBackgroundColor: _colors.scaffoldBg,
+      scaffoldBackgroundColor: colors.scaffoldBg,
       appBarTheme: AppBarTheme(
-        backgroundColor: _colors.appBarBg,
-        foregroundColor: _colors.appBarText,
+        backgroundColor: colors.appBarBg,
+        foregroundColor: colors.appBarText,
         elevation: 0,
         centerTitle: false,
       ),
       cardTheme: CardThemeData(
-        color: _colors.cardBg,
+        color: colors.cardBg,
         elevation: 1.5,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
-      dividerColor: _colors.divider,
+      dividerColor: colors.divider,
     );
   }
 }

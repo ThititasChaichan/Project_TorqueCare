@@ -10,285 +10,285 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
-  late AnimationController _controller;
-  late AnimationController _controller2;
-  late AnimationController _controller3;
+  late final AnimationController _introCtrl;
+  late final AnimationController _sheetCtrl;
 
-  late Animation<double> _position;
-  late Animation<double> _size;
-  late Animation<double> _fsize;
-  late Animation<double> _fsize2;
-  late Animation<double> _fadeItem;
-  late Animation<double> _fadelogin;
+  late final Animation<double> _logoFade;
+  late final Animation<double> _logoScale;
+  late final Animation<double> _sheetProgress;
+
+  bool _introFinished = false;
+
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      duration: Duration(seconds: 5),
+    _introCtrl = AnimationController(
+      duration: const Duration(milliseconds: 1400),
       vsync: this,
     );
-    _controller2 = AnimationController(
-      duration: Duration(seconds: 1),
-      vsync: this,
-    );
-    _controller3 = AnimationController(
-      duration: Duration(seconds: 1),
+    _sheetCtrl = AnimationController(
+      duration: const Duration(milliseconds: 750),
       vsync: this,
     );
 
-    _size = Tween<double>(
-      begin: 200,
-      end: 120,
-    ).animate(CurvedAnimation(parent: _controller2, curve: Curves.easeInOut));
-    _fsize = Tween<double>(
-      begin: 50,
-      end: 30,
-    ).animate(CurvedAnimation(parent: _controller2, curve: Curves.easeInOut));
-    _fsize2 = Tween<double>(
-      begin: 20,
-      end: 12,
-    ).animate(CurvedAnimation(parent: _controller2, curve: Curves.easeInOut));
-    _position = Tween<double>(
-      begin: 0,
-      end: -200,
-    ).animate(CurvedAnimation(parent: _controller2, curve: Curves.easeInOut));
-    _fadeItem = Tween<double>(
-      begin: 0.5,
+    _logoFade = CurvedAnimation(parent: _introCtrl, curve: Curves.easeOut);
+    _logoScale = Tween<double>(
+      begin: 0.88,
       end: 1.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-    _fadelogin = Tween<double>(
-      begin: 0,
-      end: 1,
-    ).animate(CurvedAnimation(parent: _controller3, curve: Curves.easeInOut));
+    ).animate(CurvedAnimation(parent: _introCtrl, curve: Curves.easeOutBack));
+    _sheetProgress = CurvedAnimation(
+      parent: _sheetCtrl,
+      curve: Curves.easeOutCubic,
+    );
 
-    _controller.forward();
-    // ฟังว่าอันแรกจบไหม
-    _controller.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        // ถ้าเสร็จแล้ว ค่อยเริ่มตัวที่สอง
-        _controller2.forward();
+    _introCtrl.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _introFinished = true);
+        _sheetCtrl.forward();
       }
-      _controller2.addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          _controller3.forward(); // เริ่ม fade-in ของ LoginField
-        }
-      });
-
-      @override
-      void dispose() {
-        // ✅ ต้องสั่งทำลาย Controller ทุกตัวที่สร้างขึ้น
-        _controller.dispose();
-        _controller2.dispose();
-        _controller3.dispose();
-        super.dispose(); // เรียก super ไว้บรรทัดสุดท้ายเสมอ
-      }
-
-      // รอ 2 วินาที แล้วไปหน้า Home
-      // Timer(const Duration(seconds: 5), () {
-      //   Navigator.of(context).pushReplacementNamed('/home');
     });
+
+    _introCtrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _introCtrl.dispose();
+    _sheetCtrl.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color.fromARGB(255, 33, 165, 0),
-      body: Stack(
-        children: [
-          Center(
-            child: AnimatedBuilder(
-              animation: Listenable.merge([_controller, _controller2]),
-              builder: (context, child) {
-                return Transform.translate(
-                  offset: Offset(0, _position.value),
-                  child: Opacity(
-                    opacity: _fadeItem.value,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Image.asset(
-                          'assets/SVG_light_logo.png',
-                          width: _size.value,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'TorqueCare',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: _fsize.value,
-                          ),
-                        ),
-                        Text(
-                          'Care Your Bike Saved your Life',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: _fsize2.value,
-                          ),
-                        ),
-                      ],
-                    ),
+    final media = MediaQuery.of(context);
+    final bool isKeyboardOpen = media.viewInsets.bottom > 50;
+
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0F5132),
+        resizeToAvoidBottomInset: true,
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Color(0xFF0B3D24),
+                Color(0xFF157347),
+                Color(0xFF1E9E48),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: Stack(
+            children: [
+              // วงกลมแสงตกแต่งพื้นหลังให้มีมิติ ไม่ดูแบนโล่ง
+              Positioned(
+                top: -60,
+                right: -50,
+                child: Container(
+                  width: 210,
+                  height: 210,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.06),
                   ),
-                );
-              },
-            ),
-          ),
-          Positioned(
-            bottom: 50,
-            left: 0,
-            right: 0,
-            child: FadeTransition(
-              opacity: _fadelogin,
-              child: Center(
-                child: SizedBox(width: 320, height: 500, child: LoginField()),
+                ),
               ),
-            ),
+              Positioned(
+                top: 110,
+                left: -70,
+                child: Container(
+                  width: 170,
+                  height: 170,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.045),
+                  ),
+                ),
+              ),
+
+              // โครงสร้างหลัก: โซนบนเป็นโลโก้แบรนด์ + โซนล่างเป็นการ์ดสีขาวยึดติดขอบล่างสุดของจอ 100%
+              SafeArea(
+                bottom: false,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final double fullH = constraints.maxHeight;
+
+                    return AnimatedBuilder(
+                      animation: Listenable.merge([_introCtrl, _sheetCtrl]),
+                      builder: (context, _) {
+                        // ก่อนจบ Splash โลโก้อยู่กลางจอเต็ม 100% -> จากนั้นย่อขึ้นเป็นโซนบน ~34% เพื่อให้การ์ดขาวด้านล่างกินพื้นที่ลงถึงขอบล่างสุดพอดี
+                        final double targetHeroHeight = isKeyboardOpen
+                            ? 78.0
+                            : (fullH * 0.34).clamp(200.0, 290.0);
+                        final double currentHeroHeight = _introFinished
+                            ? fullH -
+                                  ((fullH - targetHeroHeight) *
+                                      _sheetProgress.value)
+                            : fullH;
+
+                        return CustomScrollView(
+                          physics: const ClampingScrollPhysics(),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          slivers: [
+                            // 1. โซนแบรนด์ด้านบน (Hero Header)
+                            SliverToBoxAdapter(
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                height: isKeyboardOpen
+                                    ? 78.0
+                                    : currentHeroHeight,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                alignment: Alignment.center,
+                                child: FadeTransition(
+                                  opacity: _logoFade,
+                                  child: ScaleTransition(
+                                    scale: _logoScale,
+                                    child: isKeyboardOpen
+                                        ? _buildCompactKeyboardHeader()
+                                        : _buildFullBrandHero(),
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // 2. โซนการ์ดล็อกอินสีขาว ยึดติดขอบล่างสุดของหน้าจอ (ไม่มีช่องว่างสีเขียวเวิ้งว้างด้านล่างอีก)
+                            if (_introFinished)
+                              SliverFillRemaining(
+                                hasScrollBody: false,
+                                child: Transform.translate(
+                                  offset: Offset(
+                                    0,
+                                    (1 - _sheetProgress.value) * 80,
+                                  ),
+                                  child: Opacity(
+                                    opacity: _sheetProgress.value,
+                                    child: Container(
+                                      width: double.infinity,
+                                      decoration: const BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.vertical(
+                                          top: Radius.circular(32),
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Color(0x26000000),
+                                            blurRadius: 24,
+                                            offset: Offset(0, -6),
+                                          ),
+                                        ],
+                                      ),
+                                      padding: EdgeInsets.fromLTRB(
+                                        26,
+                                        28,
+                                        26,
+                                        (isKeyboardOpen
+                                                ? 20.0
+                                                : media.padding.bottom + 22.0),
+                                      ),
+                                      child: const LoginField(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
+
+  /// แสดงโลโก้แบบเต็มเมื่อยังไม่ได้เปิดคีย์บอร์ด
+  Widget _buildFullBrandHero() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Image.asset(
+            'assets/SVG_light_logo.png',
+            width: 118,
+            fit: BoxFit.contain,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'TorqueCare',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.6,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'ดูแลรถคู่ใจ • ปลอดภัยทุกเส้นทาง',
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.88),
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.3,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// แถบโลโก้แนวนอนกะทัดรัดเมื่อแป้นพิมพ์เด้งขึ้น (ไม่ชนการ์ดและไม่กินพื้นที่แนวตั้ง)
+  Widget _buildCompactKeyboardHeader() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Image.asset(
+            'assets/SVG_light_logo.png',
+            width: 44,
+            fit: BoxFit.contain,
+          ),
+        ),
+        const SizedBox(width: 12),
+        const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'TorqueCare',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              'Care Your Bike • Save Your Life',
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
-
-// class SplashScreen extends StatefulWidget {
-//   @override
-//   _SplashScreen createState() => _SplashScreen();
-// }
-
-// class _SplashScreen extends State<SplashScreen>
-//     with SingleTickerProviderStateMixin {
-//   late AnimationController _controller;
-//   late Animation<double> _sizeAnimation;
-//   late Animation<Color?> _colorAnimation;
-//   late Animation<double> _positionAnimation;
-
-//   @override
-//   void initState() {
-//     super.initState();
-
-//     _controller = AnimationController(
-//       duration: Duration(seconds: 6),
-//       vsync: this,
-//     )..repeat(reverse: true); // ให้วนกลับไปมา
-
-//     _sizeAnimation = Tween<double>(begin: 100, end: 200).animate(_controller);
-//     _colorAnimation = ColorTween(
-//       begin: Colors.red,
-//       end: Colors.blue,
-//     ).animate(_controller);
-//     _positionAnimation = Tween<double>(begin: 0, end: 200).animate(_controller);
-//   }
-
-//   @override
-//   void dispose() {
-//     _controller.dispose();
-//     super.dispose();
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     return Scaffold(
-//       body: AnimatedBuilder(
-//         animation: _controller,
-//         builder: (context, child) {
-//           return Center(
-//             child: Transform.translate(
-//               offset: Offset(0, _positionAnimation.value),
-//               child: Container(
-//                 width: _sizeAnimation.value,
-//                 height: _sizeAnimation.value,
-//                 color: _colorAnimation.value,
-//               ),
-//             ),
-//           );
-//         },
-//       ),
-//     );
-//   }
-// }
-
-
-
-// class SplashScreen extends StatefulWidget {
-//   const SplashScreen({super.key});
-
-//   @override
-//   State<SplashScreen> createState() => _SplashScreenState();
-// }
-
-// class _SplashScreenState extends State<SplashScreen> {
-//   @override
-//   void initState() {
-//     super.initState();
-
-//     // รอ 2 วินาที แล้วไปหน้า Home
-//     // Timer(const Duration(seconds: 5), () {
-//     //   Navigator.of(context).pushReplacementNamed('/home');
-//     // });
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     return Scaffold(
-//       backgroundColor: const Color.fromARGB(255, 255, 0, 0), // สีพื้นหลัง
-//       body: Center(
-//         child: Column(
-//           mainAxisSize: MainAxisSize.min,
-//           children: [
-//             Image.asset('assets/SVG_light_logo.png', width: 200), // โลโก้
-//             Padding(
-//               padding: EdgeInsets.only(top: 16.0),
-//               child: Text(
-//                 'TorqueCare',
-//                 style: TextStyle(
-//                   color: Color.fromARGB(255, 255, 255, 255),
-//                   fontSize: 30,
-//                 ),
-//               ),
-//             ),
-//             Padding(
-//               padding: EdgeInsets.all(0.0),
-//               child: Text(
-//                 'Care Your Bike Seved your Life',
-//                 style: TextStyle(
-//                   color: Color.fromARGB(255, 255, 255, 255),
-//                   fontSize: 14,
-//                 ),
-//               ),
-//             ),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }
-
-
-
-// late AnimationController _controller1;
-// late AnimationController _controller2;
-
-// @override
-// void initState() {
-//   super.initState();
-
-//   _controller1 = AnimationController(
-//     duration: Duration(seconds: 1),
-//     vsync: this,
-//   );
-
-//   _controller2 = AnimationController(
-//     duration: Duration(seconds: 1),
-//     vsync: this,
-//   );
-
-//   // เริ่มอันแรก
-//   _controller1.forward();
-
-//   // ฟังว่าอันแรกจบไหม
-//   _controller1.addStatusListener((status) {
-//     if (status == AnimationStatus.completed) {
-//       // ถ้าเสร็จแล้ว ค่อยเริ่มตัวที่สอง
-//       _controller2.forward();
-//     }
-//   });
-// }

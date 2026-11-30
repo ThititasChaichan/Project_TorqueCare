@@ -10,33 +10,54 @@ import 'package:provider/provider.dart';
 import '../theme/app_theme.dart';
 import 'theme_selector_sheet.dart';
 
-class SettingScreen extends StatelessWidget {
+class SettingScreen extends StatefulWidget {
   const SettingScreen({super.key});
+
+  @override
+  State<SettingScreen> createState() => _SettingScreenState();
+}
+
+class _SettingScreenState extends State<SettingScreen> {
+  Key _profileKey = UniqueKey();
+
+  Future<void> _handleRefresh() async {
+    setState(() {
+      _profileKey = UniqueKey();
+    });
+    await Future.delayed(const Duration(milliseconds: 500));
+  }
 
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width; // ✅ ดึงขนาดหน้าจอ
     final screenHeight = MediaQuery.of(context).size.height;
+    final colors = context.watch<ThemeProvider>().colors;
 
     return Scaffold(
       appBar: buildCustomAppBarforthispage(context: context, title: 'Setting'),
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: SingleChildScrollView(
-          // ✅ ป้องกัน Overflow
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: screenWidth * 0.05,
-              vertical: screenHeight * 0.02,
+        child: RefreshIndicator(
+          color: colors.primary,
+          backgroundColor: Colors.white,
+          onRefresh: _handleRefresh,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Profile
-                const ProfileSection(),
-                SizedBox(height: screenHeight * 0.02),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: screenWidth * 0.05,
+                vertical: screenHeight * 0.02,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // Profile
+                  ProfileSection(key: _profileKey),
+                  SizedBox(height: screenHeight * 0.02),
 
-                Divider(color: Colors.grey[600], thickness: 1),
+                  Divider(color: Colors.grey[600], thickness: 1),
 
                 SizedBox(height: screenHeight * 0.02),
 
@@ -50,7 +71,8 @@ class SettingScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => const MotoProfilePage(),
+                        builder: (context) =>
+                            const MotoProfilePage(allowBack: true),
                       ),
                     );
                   },
@@ -140,7 +162,8 @@ class SettingScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 
   /// ✅ เมธอดสำหรับปุ่มเมนู

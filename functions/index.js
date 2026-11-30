@@ -14,8 +14,6 @@ const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const fetch = require("node-fetch");
 const axios = require("axios");
-const { defineSecret } = require("firebase-functions/params");
-const lineAccessToken = defineSecret("LINE_CHANNEL_ACCESS_TOKEN");
 
 admin.initializeApp();
 
@@ -42,8 +40,7 @@ setGlobalOptions({ maxInstances: 10 });
 const LINE_CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 
 // ฟังก์ชันนี้จะเฝ้าดูการเปลี่ยนแปลงใน collection 'users'
-exports.sendWelcomeLineMessage = functions.runWith({ secrets: [lineAccessToken] })
-  .firestore
+exports.sendWelcomeLineMessage = functions.firestore
   .document("users/{userId}")
   .onUpdate(async (change, context) => {
     const newValue = change.after.data();
