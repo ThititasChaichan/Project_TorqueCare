@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme/app_theme.dart';
 
 /// การ์ดแสดงผลเมื่อยังไม่มีข้อมูล (Empty State) ดีไซน์สะอาดตา ทันสมัย และกลมกลืนกับธีมสีของแอปทุกหน้า
