@@ -38,7 +38,10 @@ class BaseLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: buildCustomAppBar(context: context, title: _getTitle(activeIndex)),
+      appBar: buildCustomAppBar(
+        context: context,
+        title: _getTitle(activeIndex),
+      ),
       body: body,
       bottomNavigationBar: bottomNavigationBar(context, activeIndex),
     );
@@ -278,10 +281,11 @@ PreferredSizeWidget buildCustomAppBar({
                                               final m = motos[i];
                                               final brand = m['brand'] ?? '-';
                                               final model = m['model'] ?? '-';
-                                              final plate = formatPlateWithProvince(
-                                                m['plate'],
-                                                m['plateProvince'],
-                                              );
+                                              final plate =
+                                                  formatPlateWithProvince(
+                                                    m['plate'],
+                                                    m['plateProvince'],
+                                                  );
                                               final distance =
                                                   m['distance']?.toString() ??
                                                   '-';
@@ -303,7 +307,7 @@ PreferredSizeWidget buildCustomAppBar({
                                                   decoration: BoxDecoration(
                                                     color: isSelected
                                                         ? colors.primary
-                                                            .withOpacity(0.08)
+                                                              .withOpacity(0.08)
                                                         : Colors.grey[100],
                                                     borderRadius:
                                                         BorderRadius.circular(
@@ -376,7 +380,7 @@ PreferredSizeWidget buildCustomAppBar({
                 ),
               ),
               SizedBox(height: screenHeight * 0.010),
-              Container(
+              /*Container(
                 width: screenWidth * 1.0,
                 margin: EdgeInsets.only(top: screenHeight * 0.005),
                 padding: EdgeInsets.symmetric(vertical: screenHeight * 0.005),
@@ -393,7 +397,7 @@ PreferredSizeWidget buildCustomAppBar({
                     color: Colors.black87,
                   ),
                 ),
-              ),
+              ),*/
             ],
           ),
         ),
@@ -578,7 +582,9 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           0,
           Icons.house_rounded,
           Icons.home_rounded,
-          0 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
+          0 == widget.activeIndex
+              ? colors.bottomBarActive
+              : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -586,7 +592,9 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           1,
           Icons.notifications_active_rounded,
           Icons.notifications_rounded,
-          1 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
+          1 == widget.activeIndex
+              ? colors.bottomBarActive
+              : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -594,7 +602,9 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           2,
           Icons.menu_book_rounded,
           Icons.book_rounded,
-          2 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
+          2 == widget.activeIndex
+              ? colors.bottomBarActive
+              : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -602,7 +612,9 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           3,
           Icons.stacked_line_chart_rounded,
           Icons.show_chart_rounded,
-          3 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
+          3 == widget.activeIndex
+              ? colors.bottomBarActive
+              : colors.bottomBarInactive,
           screenWidth,
         ),
         _buildAnimatedIcon(
@@ -610,7 +622,9 @@ class _MyAnimatedIconButtonState extends State<MyAnimatedIconButton> {
           4,
           Icons.bookmarks_rounded,
           Icons.bookmark_rounded,
-          4 == widget.activeIndex ? colors.bottomBarActive : colors.bottomBarInactive,
+          4 == widget.activeIndex
+              ? colors.bottomBarActive
+              : colors.bottomBarInactive,
           screenWidth,
         ),
       ],

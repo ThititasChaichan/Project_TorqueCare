@@ -151,7 +151,8 @@ class _EditMotoPageState extends State<EditMotoPage> {
       _loadingProfile = false;
       if (variants.isEmpty) {
         variant = null;
-      } else if (preserveVariant != null && variants.contains(preserveVariant)) {
+      } else if (preserveVariant != null &&
+          variants.contains(preserveVariant)) {
         variant = preserveVariant;
       } else if (variant == null || !variants.contains(variant)) {
         variant = variants.first;
@@ -382,7 +383,9 @@ class _EditMotoPageState extends State<EditMotoPage> {
               if (psi != null)
                 _specChip('ลมยาง หน้า ${psi.front} / หลัง ${psi.rearSolo} PSI'),
               _specChip(
-                specs.hasCoolant ? 'ระบายความร้อนด้วยน้ำ' : 'ระบายความร้อนด้วยอากาศ',
+                specs.hasCoolant
+                    ? 'ระบายความร้อนด้วยน้ำ'
+                    : 'ระบายความร้อนด้วยอากาศ',
               ),
             ],
           ),
