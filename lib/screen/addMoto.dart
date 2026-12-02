@@ -276,12 +276,14 @@ class _AddMotoPageState extends State<AddMotoPage> {
             children: [
               Icon(Icons.verified_rounded, size: 18, color: colors.primary),
               const SizedBox(width: 6),
-              Text(
-                'สเปคการดูแลประจำรุ่น (${specs.engineCc.toStringAsFixed(0)} cc)',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  color: colors.primary,
+              Expanded(
+                child: Text(
+                  'สเปคการดูแลประจำรุ่น (${specs.engineCc.toStringAsFixed(0)} cc)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: colors.primary,
+                  ),
                 ),
               ),
             ],
@@ -411,6 +413,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
               /// Brand
               DropdownButtonFormField<String>(
                 key: ValueKey('brand_${brands.length}_$brand'),
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'ยี่ห้อ',
                   border: OutlineInputBorder(
@@ -432,6 +435,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
               /// Model
               DropdownButtonFormField<String>(
                 key: ValueKey('model_${models.length}_$model'),
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'รุ่น',
                   border: OutlineInputBorder(
@@ -453,6 +457,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
               /// Year
               DropdownButtonFormField<String>(
                 key: ValueKey('year_${years.length}_$year'),
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'ปี',
                   border: OutlineInputBorder(
@@ -485,6 +490,8 @@ class _AddMotoPageState extends State<AddMotoPage> {
               if (variants.isNotEmpty) ...[
                 DropdownButtonFormField<String>(
                   key: ValueKey('variant_${variants.length}_$variant'),
+                  isExpanded: true,
+                  itemHeight: null,
                   decoration: InputDecoration(
                     labelText: 'รุ่นย่อย (ระบบเบรก / ระบบส่งกำลัง)',
                     border: OutlineInputBorder(
@@ -507,6 +514,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
               /// Fuel type
               DropdownButtonFormField<String>(
                 key: ValueKey('fuel_$fuelType'),
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'ชนิดเชื้อเพลิง',
                   border: OutlineInputBorder(

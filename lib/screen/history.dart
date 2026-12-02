@@ -22,6 +22,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<Map<String, dynamic>> _historyList = [];
   bool _isLoading = true;
   String? _lastMotoId;
+  int _lastDataVersion = -1;
   bool _initialized = false;
   int _fetchSeq = 0;
 
@@ -69,12 +70,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
-        ?.toString();
+    final provider = context.watch<MotoProvider>();
+    final motoId = provider.selectedMoto?['id']?.toString();
+    final dataVer = provider.dataVersion;
+
     if (!_initialized || motoId != _lastMotoId) {
       _initialized = true;
       _lastMotoId = motoId;
+      _lastDataVersion = dataVer;
+      final now = DateTime.now();
+      _selectedMonth = DateTime(now.year, now.month, 1);
       _fetchHistory(targetMotoId: motoId);
+    } else if (dataVer != _lastDataVersion) {
+      _lastDataVersion = dataVer;
+      _fetchHistory(targetMotoId: motoId, silent: true);
     }
   }
 
@@ -84,7 +93,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
     super.dispose();
   }
 
-  Future<void> _fetchHistory({String? targetMotoId}) async {
+  Future<void> _fetchHistory({
+    String? targetMotoId,
+    bool silent = false,
+  }) async {
     final int seq = ++_fetchSeq;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
@@ -92,7 +104,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       return;
     }
 
-    if (mounted) {
+    if (mounted && !silent) {
       setState(() {
         _isLoading = true;
         _historyList = [];
@@ -160,24 +172,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
         setState(() {
           _historyList = tempList;
           _isLoading = false;
-
-          // ถ้าเดือนปัจจุบันไม่มีข้อมูล ให้สลับไปเดือนล่าสุดที่มีข้อมูล
-          if (tempList.isNotEmpty) {
-            final latestDate = _extractTimestamp(tempList.first);
-            if (latestDate != null) {
-              final latestMonth = DateTime(latestDate.year, latestDate.month, 1);
-              // ถ้าเดือนที่เลือกอยู่ปัจจุบันไม่มีข้อมูลเลยในรายการ ให้ใช้เดือนล่าสุด
-              final hasCurrentSelected = tempList.any((item) {
-                final d = _extractTimestamp(item);
-                return d != null &&
-                    d.year == _selectedMonth.year &&
-                    d.month == _selectedMonth.month;
-              });
-              if (!hasCurrentSelected) {
-                _selectedMonth = latestMonth;
-              }
-            }
-          }
         });
       }
     } catch (e) {
@@ -193,22 +187,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (val is Timestamp) return val.toDate();
     if (val is String) return DateTime.tryParse(val);
     return null;
-  }
-
-  /// ดึงรายการเดือนที่มีข้อมูลจริงทั้งหมด เพื่อนำมาทำ Quick Chips
-  List<DateTime> get _availableMonths {
-    final Map<String, DateTime> map = {};
-    for (var item in _historyList) {
-      final d = _extractTimestamp(item);
-      if (d != null) {
-        final key = '${d.year}-${d.month}';
-        if (!map.containsKey(key)) {
-          map[key] = DateTime(d.year, d.month, 1);
-        }
-      }
-    }
-    final sorted = map.values.toList()..sort((a, b) => b.compareTo(a));
-    return sorted;
   }
 
   void _openAddHistorySheet(String category) {
@@ -282,8 +260,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (docPath != null && docPath.isNotEmpty) {
         try {
           await FirebaseFirestore.instance.doc(docPath).delete();
-          _fetchHistory();
           if (mounted) {
+            context.read<MotoProvider>().notifyDataChanged();
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('ลบรายการประวัติสำเร็จ')),
             );
@@ -310,11 +288,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return '${_thaiMonthsFull[date.month]} $year';
   }
 
-  String _formatMonthYearShort(DateTime date) {
-    final year = (date.year + 543) % 100;
-    return '${_thaiMonthsShort[date.month]} $year';
-  }
-
   /// เปิด Dialog เลือกเดือน/ปี แบบสวยงาม
   Future<void> _showMonthYearPickerDialog(AppColors colors) async {
     int pickerYear = _selectedMonth.year;
@@ -332,11 +305,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
               titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
               contentPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               title: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'เลือกเดือนที่ต้องการ',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'เลือกเดือนที่ต้องการ',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 20),
@@ -344,119 +321,152 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 ],
               ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // แถบเปลี่ยนปี
-                  Container(
-                    margin: const EdgeInsets.symmetric(vertical: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: colors.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              content: SizedBox(
+                width: double.maxFinite,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final int cols = constraints.maxWidth < 250 ? 3 : 4;
+                    final double tileWidth =
+                        (constraints.maxWidth - ((cols - 1) * 8)) / cols;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.chevron_left_rounded),
-                          onPressed: () {
-                            setDialogState(() => pickerYear--);
-                          },
-                        ),
-                        Text(
-                          'พ.ศ. $thaiYear',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: colors.primary,
+                        // แถบเปลี่ยนปี
+                        Container(
+                          margin: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
                           ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.chevron_right_rounded),
-                          onPressed: () {
-                            setDialogState(() => pickerYear++);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  // ตาราง 12 เดือน
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: List.generate(12, (index) {
-                      final monthNum = index + 1;
-                      final isSelected =
-                          pickerMonth == monthNum && pickerYear == _selectedMonth.year;
-
-                      // ตรวจสอบว่าเดือนนี้มีรายการข้อมูลอยู่จริงหรือไม่
-                      final hasData = _historyList.any((item) {
-                        final d = _extractTimestamp(item);
-                        return d != null && d.year == pickerYear && d.month == monthNum;
-                      });
-
-                      return InkWell(
-                        onTap: () {
-                          setDialogState(() => pickerMonth = monthNum);
-                          Navigator.pop(ctx, DateTime(pickerYear, monthNum, 1));
-                        },
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          width: 64,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
                           decoration: BoxDecoration(
-                            color: isSelected
-                                ? colors.primary
-                                : (hasData
-                                    ? colors.primary.withValues(alpha: 0.12)
-                                    : Colors.grey[100]),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isSelected
-                                  ? colors.primary
-                                  : (hasData
-                                      ? colors.primary.withValues(alpha: 0.3)
-                                      : Colors.transparent),
-                              width: 1,
-                            ),
+                            color: colors.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                _thaiMonthsShort[monthNum],
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight:
-                                      isSelected ? FontWeight.bold : FontWeight.w500,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : (hasData
-                                          ? colors.primary
-                                          : Colors.grey[700]),
-                                ),
+                              IconButton(
+                                icon: const Icon(Icons.chevron_left_rounded),
+                                onPressed: () {
+                                  setDialogState(() => pickerYear--);
+                                },
                               ),
-                              if (hasData) ...[
-                                const SizedBox(height: 2),
-                                Container(
-                                  width: 4,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? Colors.white : colors.primary,
-                                    shape: BoxShape.circle,
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    'พ.ศ. $thaiYear',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: colors.primary,
+                                    ),
                                   ),
                                 ),
-                              ],
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.chevron_right_rounded),
+                                onPressed: () {
+                                  setDialogState(() => pickerYear++);
+                                },
+                              ),
                             ],
                           ),
                         ),
-                      );
-                    }),
-                  ),
-                ],
+                        const SizedBox(height: 8),
+
+                        // ตาราง 12 เดือน
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: List.generate(12, (index) {
+                            final monthNum = index + 1;
+                            final isSelected =
+                                pickerMonth == monthNum &&
+                                pickerYear == _selectedMonth.year;
+
+                            // ตรวจสอบว่าเดือนนี้มีรายการข้อมูลอยู่จริงหรือไม่
+                            final hasData = _historyList.any((item) {
+                              final d = _extractTimestamp(item);
+                              return d != null &&
+                                  d.year == pickerYear &&
+                                  d.month == monthNum;
+                            });
+
+                            return InkWell(
+                              onTap: () {
+                                setDialogState(() => pickerMonth = monthNum);
+                                Navigator.pop(
+                                  ctx,
+                                  DateTime(pickerYear, monthNum, 1),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                width: tileWidth,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? colors.primary
+                                      : (hasData
+                                            ? colors.primary.withValues(
+                                                alpha: 0.12,
+                                              )
+                                            : Colors.grey[100]),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? colors.primary
+                                        : (hasData
+                                              ? colors.primary.withValues(
+                                                  alpha: 0.3,
+                                                )
+                                              : Colors.transparent),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _thaiMonthsShort[monthNum],
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: isSelected
+                                            ? FontWeight.bold
+                                            : FontWeight.w500,
+                                        color: isSelected
+                                            ? Colors.white
+                                            : (hasData
+                                                  ? colors.primary
+                                                  : Colors.grey[700]),
+                                      ),
+                                    ),
+                                    if (hasData) ...[
+                                      const SizedBox(height: 2),
+                                      Container(
+                                        width: 4,
+                                        height: 4,
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? Colors.white
+                                              : colors.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             );
           },
@@ -525,15 +535,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
       isScrollControlled: true,
       builder: (ctx) {
         return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+          ),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              MediaQuery.of(ctx).padding.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Center(
                 child: Container(
                   width: 40,
@@ -687,7 +706,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 ),
               ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -703,15 +723,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 18, color: Colors.grey[500]),
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 18, color: Colors.grey[500]),
+        ),
         const SizedBox(width: 10),
-        SizedBox(
-          width: 120,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 96, maxWidth: 125),
           child: Text(
             label,
             style: TextStyle(fontSize: 13, color: Colors.grey[600]),
           ),
         ),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
             value,
@@ -795,54 +819,53 @@ class _HistoryScreenState extends State<HistoryScreen> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: _isLoading
-                ? Center(child: UiverseLoader())
-                : RefreshIndicator(
-                    color: colors.primary,
-                    backgroundColor: colors.surface,
-                    onRefresh: _fetchHistory,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(
-                        parent: BouncingScrollPhysics(),
-                      ),
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                      children: [
-                        // 1. ตัวควบคุมสลับมุมมอง: "รายเดือน" vs "ข้อมูลรวมทั้งหมด"
-                        _buildViewModeSelector(colors),
-
-                        // 3. แถบเลื่อน/เลือกเดือน (แสดงเฉพาะโหมดรายเดือน)
-                        if (_isMonthlyView) ...[
-                          _buildMonthNavigationBar(colors),
-                          if (_availableMonths.isNotEmpty)
-                            _buildQuickMonthChips(colors),
-                        ],
-
-                        // 4. แถบค้นหา (ถ้ากดเปิด)
-                        if (_showSearchBar) _buildSearchBarWidget(colors),
-
-                        // 5. แถบกรองประเภท (ทั้งหมด / น้ำมัน / บริการ / เอกสาร) + ปุ่มค้นหา
-                        _buildFilterRow(
-                          colors,
-                          periodScopedList.length,
-                          fuelCount,
-                          serviceCount,
-                          docCount,
+            child: RepaintBoundary(
+              child: _isLoading
+                  ? Center(child: UiverseLoader())
+                  : RefreshIndicator(
+                      color: colors.primary,
+                      backgroundColor: colors.surface,
+                      onRefresh: _fetchHistory,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(
+                          parent: BouncingScrollPhysics(),
                         ),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                        children: [
+                          // 1. ตัวควบคุมสลับมุมมอง: "รายเดือน" vs "ข้อมูลรวมทั้งหมด"
+                          _buildViewModeSelector(colors),
 
-                        const SizedBox(height: 6),
+                          // 3. แถบเลื่อน/เลือกเดือน (แสดงเฉพาะโหมดรายเดือน)
+                          if (_isMonthlyView)
+                            _buildMonthNavigationBar(colors),
 
-                        // 6. รายการประวัติ
-                        if (displayedList.isEmpty)
-                          _buildEmptyState(colors)
-                        else if (!_isMonthlyView)
-                          // โหมดข้อมูลรวม: จัดกลุ่มเป็นรายเดือนให้อ่านง่าย
-                          _buildGroupedHistoryView(displayedList, colors)
-                        else
-                          // โหมดรายเดือน: แสดงเรียงตามลำดับเวลาในเดือนนั้น
-                          _buildHistoryContainer(displayedList, colors),
-                      ],
+                          // 4. แถบค้นหา (ถ้ากดเปิด)
+                          if (_showSearchBar) _buildSearchBarWidget(colors),
+
+                          // 5. แถบกรองประเภท (ทั้งหมด / น้ำมัน / บริการ / เอกสาร) + ปุ่มค้นหา
+                          _buildFilterRow(
+                            colors,
+                            periodScopedList.length,
+                            fuelCount,
+                            serviceCount,
+                            docCount,
+                          ),
+
+                          const SizedBox(height: 6),
+
+                          // 6. รายการประวัติ
+                          if (displayedList.isEmpty)
+                            _buildEmptyState(colors)
+                          else if (!_isMonthlyView)
+                            // โหมดข้อมูลรวม: จัดกลุ่มเป็นรายเดือนให้อ่านง่าย
+                            _buildGroupedHistoryView(displayedList, colors)
+                          else
+                            // โหมดรายเดือน: แสดงเรียงตามลำดับเวลาในเดือนนั้น
+                            _buildHistoryContainer(displayedList, colors),
+                        ],
+                      ),
                     ),
-                  ),
+            ),
           ),
 
           // ปุ่ม Floating Action Button (Expandable FAB)
@@ -888,7 +911,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               borderRadius: BorderRadius.circular(10),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                 decoration: BoxDecoration(
                   color: _isMonthlyView ? colors.primary : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
@@ -902,25 +925,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         ]
                       : null,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.calendar_month_rounded,
-                      size: 16,
-                      color: _isMonthlyView ? Colors.white : Colors.grey[700],
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'แยกรายเดือน',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            _isMonthlyView ? FontWeight.bold : FontWeight.w500,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.calendar_month_rounded,
+                        size: 16,
                         color: _isMonthlyView ? Colors.white : Colors.grey[700],
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Text(
+                        'แยกรายเดือน',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: _isMonthlyView
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: _isMonthlyView
+                              ? Colors.white
+                              : Colors.grey[700],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -937,7 +967,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               borderRadius: BorderRadius.circular(10),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                 decoration: BoxDecoration(
                   color: !_isMonthlyView ? colors.primary : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
@@ -951,25 +981,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         ]
                       : null,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.dashboard_rounded,
-                      size: 16,
-                      color: !_isMonthlyView ? Colors.white : Colors.grey[700],
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'ดูข้อมูลรวมทั้งหมด',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            !_isMonthlyView ? FontWeight.bold : FontWeight.w500,
-                        color: !_isMonthlyView ? Colors.white : Colors.grey[700],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.dashboard_rounded,
+                        size: 16,
+                        color: !_isMonthlyView
+                            ? Colors.white
+                            : Colors.grey[700],
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Text(
+                        'ดูข้อมูลรวมทั้งหมด',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: !_isMonthlyView
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: !_isMonthlyView
+                              ? Colors.white
+                              : Colors.grey[700],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -997,35 +1036,43 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onPressed: _previousMonth,
             tooltip: 'เดือนก่อนหน้า',
           ),
-          InkWell(
-            onTap: () => _showMonthYearPickerDialog(colors),
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.calendar_today_rounded,
-                    size: 16,
-                    color: colors.primary,
+          Flexible(
+            child: InkWell(
+              onTap: () => _showMonthYearPickerDialog(colors),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_today_rounded,
+                        size: 16,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _formatMonthYearFull(_selectedMonth),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: colors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 20,
+                        color: colors.primary,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _formatMonthYearFull(_selectedMonth),
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: colors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.arrow_drop_down_rounded,
-                    size: 20,
-                    color: colors.primary,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1035,69 +1082,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
             tooltip: 'เดือนถัดไป',
           ),
         ],
-      ),
-    );
-  }
-
-  /// แถบ Quick Month Chips สำหรับกระโดดไปเดือนที่มีข้อมูลอย่างรวดเร็ว
-  Widget _buildQuickMonthChips(AppColors colors) {
-    return Container(
-      height: 38,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        itemCount: _availableMonths.length,
-        itemBuilder: (context, index) {
-          final m = _availableMonths[index];
-          final isSelected =
-              m.year == _selectedMonth.year && m.month == _selectedMonth.month;
-
-          // นับจำนวนรายการในเดือนนั้น
-          final count = _historyList.where((item) {
-            final d = _extractTimestamp(item);
-            return d != null && d.year == m.year && d.month == m.month;
-          }).length;
-
-          return Padding(
-            padding: EdgeInsets.only(
-              left: index == 0 ? 0 : 6,
-              right: index == _availableMonths.length - 1 ? 0 : 6,
-            ),
-            child: InkWell(
-              onTap: () {
-                setState(() {
-                  _selectedMonth = m;
-                  _isMonthlyView = true;
-                });
-              },
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: isSelected ? colors.primary : colors.surface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: isSelected
-                        ? colors.primary
-                        : Colors.grey.withValues(alpha: 0.2),
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    '${_formatMonthYearShort(m)} ($count)',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight:
-                          isSelected ? FontWeight.bold : FontWeight.w500,
-                      color: isSelected ? Colors.white : Colors.grey[700],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -1411,7 +1395,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Icon Badge
                 Container(
@@ -1435,6 +1419,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Text(
@@ -1444,8 +1429,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 fontWeight: FontWeight.bold,
                                 color: Color(0xFF1E293B),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -1475,43 +1458,50 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       ),
                       const SizedBox(height: 4),
 
-                      // วันที่ & เลขไมล์
-                      Row(
+                      // วันที่ & เลขไมล์ (แสดงครบทุกตัวอักษร)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 3,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(
-                            Icons.calendar_today_outlined,
-                            size: 12,
-                            color: Colors.grey[600],
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _formatThaiDate(doneDate),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                          if (mileageVal != null) ...[
-                            const SizedBox(width: 8),
-                            Icon(
-                              Icons.speed_rounded,
-                              size: 12,
-                              color: colors.primary,
-                            ),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                '${NumberFormat('#,###').format(mileageVal)} กม.',
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.calendar_today_outlined,
+                                size: 12,
+                                color: Colors.grey[600],
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _formatThaiDate(doneDate),
                                 style: TextStyle(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey[600],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (mileageVal != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.speed_rounded,
+                                  size: 12,
                                   color: colors.primary,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '${NumberFormat('#,###').format(mileageVal)} กม.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.primary,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
                         ],
                       ),
                     ],
@@ -1552,30 +1542,36 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
 
-            // สเปค / ยี่ห้ออะไหล่ที่ใช้
+            // สเปค / ยี่ห้ออะไหล่ที่ใช้ (แสดงครบทั้งหมดโดยไม่ตัดคำ)
             if (selectedOpt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 8,
-                  vertical: 4,
+                  vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.07),
+                  color: (isFuel ? kFuelAccentColor : colors.primary)
+                      .withValues(alpha: 0.07),
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: colors.primary.withValues(alpha: 0.2),
+                    color: (isFuel ? kFuelAccentColor : colors.primary)
+                        .withValues(alpha: 0.2),
                   ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      isFuel
-                          ? Icons.local_gas_station_outlined
-                          : Icons.inventory_2_outlined,
-                      size: 13,
-                      color: isFuel ? kFuelAccentColor : colors.primary,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1.5),
+                      child: Icon(
+                        isFuel
+                            ? Icons.local_gas_station_outlined
+                            : Icons.inventory_2_outlined,
+                        size: 13,
+                        color: isFuel ? kFuelAccentColor : colors.primary,
+                      ),
                     ),
                     const SizedBox(width: 5),
                     Flexible(
@@ -1586,8 +1582,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           fontWeight: FontWeight.w600,
                           color: isFuel ? kFuelAccentColor : colors.primary,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
@@ -1595,7 +1589,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ),
             ],
 
-            // รายละเอียด / โน้ต
+            // รายละเอียด / โน้ต (แสดงครบทั้งหมด)
             if (note.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
@@ -1606,11 +1600,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.notes_rounded,
-                      size: 14,
-                      color: Colors.grey[600],
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1.5),
+                      child: Icon(
+                        Icons.notes_rounded,
+                        size: 14,
+                        color: Colors.grey[600],
+                      ),
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -1620,8 +1618,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           fontSize: 12,
                           color: Colors.grey[700],
                         ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],

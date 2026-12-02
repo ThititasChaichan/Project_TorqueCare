@@ -1,10 +1,22 @@
-name: LINE Expiration Notification Cron
+name: LINE Expiration & Monthly Report Cron
 
 on:
   schedule:
-    # รันทุกวันเวลา 09:00 น. ตามเวลาประเทศไทย (02:00 UTC)
+    # 1) แจ้งเตือนกำหนดดูแลรถรายวัน เวลา 09:00 น. ตามเวลาประเทศไทย (02:00 UTC)
     - cron: '0 2 * * *'
-  workflow_dispatch: # เปิดให้กดปุ่ม "Run workflow" เพื่อทดสอบเองได้ตลอดเวลาใน GitHub
+    # 2) ส่งรายงานสรุปประจำเดือนอัตโนมัติในวันสิ้นเดือน เวลา 19:00 น. ตามเวลาประเทศไทย (12:00 UTC)
+    - cron: '0 12 28-31 * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'โหมดการส่งแจ้งเตือน (alerts = เตือนถึงกำหนด, monthly = บังคับส่งสรุปสิ้นเดือน, both = ส่งทั้งคู่)'
+        required: false
+        default: 'alerts'
+        type: choice
+        options:
+          - alerts
+          - monthly
+          - both
 
 jobs:
   send-line-notifications:
@@ -28,4 +40,6 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          CRON_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '0 12 28-31 * *' && 'monthly' || 'alerts') }}
+          FORCE_MONTHLY_REPORT: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'monthly' || inputs.mode == 'both') && 'true' || 'false' }}
         run: node cron_line_notification.js

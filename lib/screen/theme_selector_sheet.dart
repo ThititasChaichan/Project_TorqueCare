@@ -52,30 +52,31 @@ class ThemeSelectorSheet extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: currentColors.primary.withOpacity(0.1),
+                    color: currentColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(Icons.palette_rounded, color: currentColors.primary),
                 ),
                 const SizedBox(width: 12),
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'ธีมสีและหน้าตาแอป',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ธีมสีและหน้าตาแอป',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'เลือกพาเลทสีที่เข้ากับสไตล์รถของคุณ',
-                      style: TextStyle(fontSize: 13, color: Colors.grey),
-                    ),
-                  ],
+                      Text(
+                        'เลือกพาเลทสีที่เข้ากับสไตล์รถของคุณ',
+                        style: TextStyle(fontSize: 13, color: Colors.grey),
+                      ),
+                    ],
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
@@ -108,7 +109,7 @@ class ThemeSelectorSheet extends StatelessWidget {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: isSelected
-                            ? colors.primary.withOpacity(0.06)
+                            ? colors.primary.withValues(alpha: 0.06)
                             : Colors.grey[50],
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
@@ -129,7 +130,10 @@ class ThemeSelectorSheet extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(
                                       colors.name,
@@ -141,11 +145,12 @@ class ThemeSelectorSheet extends StatelessWidget {
                                             : Colors.black87,
                                       ),
                                     ),
-                                    if (isSelected) ...[
-                                      const SizedBox(width: 8),
+                                    if (isSelected)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: colors.primary,
                                           borderRadius: BorderRadius.circular(12),
@@ -159,7 +164,6 @@ class ThemeSelectorSheet extends StatelessWidget {
                                           ),
                                         ),
                                       ),
-                                    ],
                                   ],
                                 ),
                                 const SizedBox(height: 4),
@@ -203,7 +207,7 @@ class ThemeSelectorSheet extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
+            color: Colors.black.withValues(alpha: 0.08),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),

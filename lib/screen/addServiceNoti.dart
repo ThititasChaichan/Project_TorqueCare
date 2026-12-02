@@ -614,14 +614,16 @@ class _AddServiceNotificationScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             const Text(
               'รายการอะไหล่ / บริการ',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-            if (_catalogParts.isNotEmpty) ...[
-              const SizedBox(width: 8),
+            if (_catalogParts.isNotEmpty)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -637,13 +639,13 @@ class _AddServiceNotificationScreenState
                   ),
                 ),
               ),
-            ],
           ],
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           key: ValueKey('srv_${choices.length}_$safeValue'),
           isExpanded: true,
+          itemHeight: null,
           initialValue: safeValue,
           decoration: InputDecoration(
             filled: true,
@@ -661,32 +663,38 @@ class _AddServiceNotificationScreenState
                   );
             return DropdownMenuItem<String>(
               value: item,
-              child: Row(
-                children: [
-                  if (isCustomItem) ...[
-                    const Icon(
-                      Icons.edit_note_rounded,
-                      size: 18,
-                      color: Colors.teal,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    if (isCustomItem) ...[
+                      const Icon(
+                        Icons.edit_note_rounded,
+                        size: 18,
+                        color: Colors.teal,
+                      ),
+                      const SizedBox(width: 8),
+                    ] else if (part != null) ...[
+                      Icon(
+                        part.category.icon,
+                        size: 18,
+                        color: Colors.grey[700],
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        item,
+                        style: isCustomItem
+                            ? const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.teal,
+                              )
+                            : null,
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                  ] else if (part != null) ...[
-                    Icon(part.category.icon, size: 18, color: Colors.grey[700]),
-                    const SizedBox(width: 8),
                   ],
-                  Expanded(
-                    child: Text(
-                      item,
-                      overflow: TextOverflow.ellipsis,
-                      style: isCustomItem
-                          ? const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.teal,
-                            )
-                          : null,
-                    ),
-                  ),
-                ],
+                ),
               ),
             );
           }).toList(),

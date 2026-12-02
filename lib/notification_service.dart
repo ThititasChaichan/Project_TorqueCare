@@ -124,12 +124,11 @@ class NotificationService {
         if (lineUserId == null || lineUserId.isEmpty) return;
 
         final buffer = StringBuffer();
-        buffer.writeln('🔔 $title');
-        buffer.writeln('--------------------------------');
+        buffer.writeln(title);
         if (motoLabel != null && motoLabel.isNotEmpty) {
-          buffer.writeln('🏍️ รถ: $motoLabel');
+          buffer.writeln('รถ: $motoLabel');
         }
-        buffer.writeln('📌 $body');
+        buffer.writeln(body);
 
         final success = await LineNotificationService.sendCustomTextMessage(
           lineUserId: lineUserId,
@@ -162,18 +161,10 @@ class NotificationService {
       notificationDetails: _notifDetails,
     );
     await _markAsScheduled(key);
-
-    await sendLineAlertOnce(
-      docId: docId,
-      suffix: 'overdue',
-      title: title,
-      body: body,
-      motoLabel: motoLabel,
-    );
   }
 
   /// ตรวจเช็คระยะกิโลเมตร ("ถึงกิโลเมตร หรือ ถึงวัน อย่างใดอย่างหนึ่งถึงก่อน")
-  /// แจ้งเตือนเมื่อเหลืออีกไม่เกิน 300 กม. หรือเมื่อเกินระยะกิโลเมตรที่ตั้งไว้ (ครั้งละ 1 รอบต่อรอบเซอร์วิส)
+  /// แจ้งเตือนบนเครื่องเมื่อเหลืออีกไม่เกิน 300 กม. หรือเมื่อเกินระยะกิโลเมตรที่ตั้งไว้ (ส่วน LINE ส่งเป็นการ์ดรวมไม่ยิงแยกทีละอันให้รกแชท)
   Future<void> checkAndTriggerMileageAlert({
     required String docId,
     required String type,
@@ -188,7 +179,7 @@ class NotificationService {
       final key = _scheduleKey(docId, 'km_overdue');
       if (await _isAlreadyScheduled(key)) return;
 
-      final title = '⚠️ เกินระยะเช็คแล้ว: $type';
+      final title = 'เกินระยะเช็คแล้ว: $type';
       final body =
           'ไมล์ปัจจุบัน ${NumberFormat('#,###').format(currentKm)} กม. (กำหนดที่ ${NumberFormat('#,###').format(nextKm)} กม. เกินมา ${NumberFormat('#,###').format(kmLeft.abs())} กม.)';
 
@@ -199,23 +190,15 @@ class NotificationService {
         notificationDetails: _notifDetails,
       );
       await _markAsScheduled(key);
-
-      await sendLineAlertOnce(
-        docId: docId,
-        suffix: 'km_overdue',
-        title: title,
-        body: body,
-        motoLabel: motoLabel,
-      );
     } else if (kmLeft <= 300) {
       final key = _scheduleKey(docId, 'km_300');
       if (await _isAlreadyScheduled(key)) return;
 
       final title = kmLeft == 0
-          ? '🔧 ถึงระยะเซอร์วิสพอดี: $type'
-          : '🔧 ใกล้ถึงระยะเซอร์วิส: $type (อีก ${NumberFormat('#,###').format(kmLeft)} กม.)';
+          ? 'ถึงระยะเซอร์วิสพอดี: $type'
+          : 'ใกล้ถึงระยะเซอร์วิส: $type (อีก ${NumberFormat('#,###').format(kmLeft)} กม.)';
       final body =
-          'ไมล์ปัจจุบัน ${NumberFormat('#,###').format(currentKm)} / กำหนด ${NumberFormat('#,###').format(nextKm)} กม. โปรดเตรียมเช็คระยะ';
+          'ไมล์ปัจจุบัน ${NumberFormat('#,###').format(currentKm)} / กำหนด ${NumberFormat('#,###').format(nextKm)} กม.';
 
       await _plugin.show(
         id: '${docId}_km_300'.hashCode.abs(),
@@ -224,14 +207,6 @@ class NotificationService {
         notificationDetails: _notifDetails,
       );
       await _markAsScheduled(key);
-
-      await sendLineAlertOnce(
-        docId: docId,
-        suffix: 'km_300',
-        title: title,
-        body: body,
-        motoLabel: motoLabel,
-      );
     }
   }
 
@@ -278,9 +253,23 @@ class NotificationService {
     await _plugin.cancelAll();
   }
 
-  Future<List<Map<String, dynamic>>> fetchAndScheduleNotifications() async {
+  bool _isScheduling = false;
+  DateTime? _lastScheduleRunAt;
+
+  Future<List<Map<String, dynamic>>> fetchAndScheduleNotifications({
+    bool force = false,
+  }) async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return [];
+
+    // ป้องกันการยิงคิวรีซ้ำซ้อนหลายรอบติดกันเมื่อสลับหน้าหรือเปิดแอปพร้อมกันหลายคอมโพเนนต์
+    if (_isScheduling) return [];
+    if (!force &&
+        _lastScheduleRunAt != null &&
+        DateTime.now().difference(_lastScheduleRunAt!).inSeconds < 45) {
+      return [];
+    }
+    _isScheduling = true;
 
     List<Map<String, dynamic>> tempList = [];
     final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
@@ -338,20 +327,10 @@ class NotificationService {
         final types = entry.value;
 
         for (String type in types) {
-          fetchTasks.add(
-            userRef
-                .collection('notifications')
-                .doc(category)
-                .collection(type)
-                .get(),
-          );
-          taskMetadatas.add({'category': category, 'type': type, 'motoId': ''});
-
-          for (String motoId in motoIds) {
+          // ระดับผู้ใช้มีเฉพาะ "ใบขับขี่" เท่านั้น ตัด 18 คิวรีว่างเปล่าออกเพื่อความลื่นไหล
+          if (category == 'เอกสาร' && type == 'ใบขับขี่') {
             fetchTasks.add(
               userRef
-                  .collection('motos')
-                  .doc(motoId)
                   .collection('notifications')
                   .doc(category)
                   .collection(type)
@@ -360,8 +339,25 @@ class NotificationService {
             taskMetadatas.add({
               'category': category,
               'type': type,
-              'motoId': motoId,
+              'motoId': '',
             });
+          } else {
+            for (String motoId in motoIds) {
+              fetchTasks.add(
+                userRef
+                    .collection('motos')
+                    .doc(motoId)
+                    .collection('notifications')
+                    .doc(category)
+                    .collection(type)
+                    .get(),
+              );
+              taskMetadatas.add({
+                'category': category,
+                'type': type,
+                'motoId': motoId,
+              });
+            }
           }
         }
       }
@@ -476,16 +472,6 @@ class NotificationService {
             final int days = schedule['days'] as int;
             final String suffix = schedule['suffix'] as String;
 
-            if (diffDays == days) {
-              await sendLineAlertOnce(
-                docId: docId,
-                suffix: suffix,
-                title: 'ใกล้หมดอายุ: $type ${schedule['label']}',
-                body: body,
-                motoLabel: motoLabel,
-              );
-            }
-
             DateTime scheduleTime = expiryDate.subtract(Duration(days: days));
             scheduleTime = DateTime(
               scheduleTime.year,
@@ -509,10 +495,13 @@ class NotificationService {
         }
       }
 
+      _lastScheduleRunAt = DateTime.now();
       return tempList;
     } catch (e) {
       debugPrint("Error fetching notifications: $e");
       return [];
+    } finally {
+      _isScheduling = false;
     }
   }
 
@@ -699,32 +688,38 @@ class NotificationService {
         if (!dateMatched && !kmMatched) continue;
 
         String statusText;
+        String detailText;
+        bool isOverdue = false;
         int sortPriority;
 
         if (kmMatched && (!dateMatched || kmLeft < 0)) {
+          detailText = 'รอบกำหนด ${NumberFormat('#,###').format(nextKm)} กม.';
           if (kmLeft < 0) {
             statusText =
-                '⚠️ เกินระยะ ${NumberFormat('#,###').format(kmLeft.abs())} กม. (กำหนด ${NumberFormat('#,###').format(nextKm)} กม.)';
+                'เกินระยะ ${NumberFormat('#,###').format(kmLeft.abs())} กม.';
+            isOverdue = true;
             sortPriority = -100 - kmLeft.abs();
           } else if (kmLeft == 0) {
-            statusText =
-                '🚨 ถึงระยะ ${NumberFormat('#,###').format(nextKm)} กม. พอดี!';
+            statusText = 'ครบระยะพอดี';
             sortPriority = 0;
           } else {
-            statusText =
-                '🔧 อีก ${NumberFormat('#,###').format(kmLeft)} กม. ถึงรอบ (${NumberFormat('#,###').format(nextKm)} กม.)';
+            statusText = 'อีก ${NumberFormat('#,###').format(kmLeft)} กม.';
             sortPriority = (kmLeft / 50).round();
           }
         } else {
           final d = diffDays!;
+          detailText = dateStr.isNotEmpty ? 'ครบกำหนด $dateStr' : '';
           if (d < 0) {
-            statusText = '⚠️ เลยกำหนดแล้ว ${d.abs()} วัน';
+            statusText = 'เลยกำหนด ${d.abs()} วัน';
+            isOverdue = true;
+            sortPriority = d;
           } else if (d == 0) {
-            statusText = '🚨 ถึงกำหนดวันนี้!';
+            statusText = 'ครบกำหนดวันนี้';
+            sortPriority = 0;
           } else {
-            statusText = '⏳ อีก $d วัน';
+            statusText = 'อีก $d วัน';
+            sortPriority = d;
           }
-          sortPriority = d;
         }
 
         expiringItems.add({
@@ -732,6 +727,8 @@ class NotificationService {
           'category': data['category'],
           'motoLabel': motoLabel,
           'dateStr': dateStr,
+          'detailText': detailText,
+          'isOverdue': isOverdue,
           'diffDays': sortPriority,
           'statusText': statusText,
         });

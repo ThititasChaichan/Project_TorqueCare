@@ -12,14 +12,14 @@ class TestNotiButton extends StatelessWidget {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('❌ กรุณาล็อกอินด้วยบัญชีหลักก่อน')),
+          const SnackBar(content: Text('กรุณาเข้าสู่ระบบก่อนใช้งาน')),
         );
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('กำลังตรวจสอบรายการและส่งแจ้งเตือนเข้า LINE... ⏳'),
+          content: Text('กำลังตรวจสอบรายการและส่งการ์ดแจ้งเตือนเข้า LINE...'),
         ),
       );
 
@@ -32,14 +32,13 @@ class TestNotiButton extends StatelessWidget {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('⚠️ คุณยังไม่ได้ผูกบัญชี LINE กรุณากดผูกบัญชีก่อน'),
+              content: Text('ยังไม่ได้ผูกบัญชี LINE กรุณากดผูกบัญชีก่อน'),
             ),
           );
         }
         return;
       }
 
-      // บังคับตรวจสอบและส่งแจ้งเตือนวันหมดอายุจริง
       final result = await NotificationService().checkAndSendLineNotifications(
         force: true,
       );
@@ -50,35 +49,37 @@ class TestNotiButton extends StatelessWidget {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                '✅ ส่งการแจ้งเตือน $count รายการเข้า LINE เรียบร้อย!',
+                'ส่งการ์ดแจ้งเตือน $count รายการเข้า LINE เรียบร้อยแล้ว',
               ),
-              backgroundColor: Colors.green,
+              backgroundColor: const Color(0xFF06C755),
             ),
           );
         }
       } else {
-        // หากไม่มีรายการที่ใกล้หมดอายุจริง ให้เสนอส่งตัวอย่างจำลอง
-        final lineUserId = userDoc.data()?['lineUserId'];
-        if (context.mounted && lineUserId != null) {
+        final lineUserId = userDoc.data()?['lineUserId']?.toString();
+        if (context.mounted && lineUserId != null && lineUserId.isNotEmpty) {
           final sendDemo = await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('ไม่มีรายการใกล้หมดอายุจริง 🎉'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              title: const Text('ยังไม่มีรายการถึงกำหนดในขณะนี้'),
               content: const Text(
-                'ปัจจุบันยังไม่มีเอกสารหรือบริการที่ใกล้หมดอายุใน 7 วันนี้\n\nต้องการให้ระบบส่ง "ข้อความจำลองตัวอย่าง" เข้า LINE เพื่อดูรูปแบบการแจ้งเตือนหรือไม่?',
+                'ขณะนี้ยังไม่มีเอกสารหรือบริการที่ใกล้ถึงกำหนดใน 7 วัน หรือ 500 กม.\n\nต้องการส่งการ์ดตัวอย่างรูปแบบใหม่เข้า LINE เพื่อตรวจสอบหน้าตาการแจ้งเตือนหรือไม่?',
               ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('ไม่ส่ง'),
+                  child: const Text('ยกเลิก'),
                 ),
                 ElevatedButton(
                   onPressed: () => Navigator.pop(ctx, true),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
+                    backgroundColor: const Color(0xFF06C755),
                     foregroundColor: Colors.white,
                   ),
-                  child: const Text('ส่งตัวอย่างเข้า LINE'),
+                  child: const Text('ส่งการ์ดตัวอย่าง'),
                 ),
               ],
             ),
@@ -89,22 +90,25 @@ class TestNotiButton extends StatelessWidget {
               lineUserId: lineUserId,
               items: [
                 {
-                  'type': 'พ.ร.บ.',
-                  'motoLabel': 'Honda Forza 350 (1กข 9999)',
-                  'dateStr': '20/10/2026',
-                  'statusText': '⏳ อีก 3 วัน',
+                  'type': 'ถ่ายน้ำมันเครื่อง',
+                  'motoLabel': 'Honda Giorno+ (1กข 9999)',
+                  'detailText': 'รอบกำหนด 4,000 กม.',
+                  'statusText': 'เกินระยะ 120 กม.',
+                  'isOverdue': true,
                 },
                 {
-                  'type': 'ถ่ายน้ำมันเครื่อง',
-                  'motoLabel': 'Honda Forza 350 (1กข 9999)',
-                  'dateStr': '15/10/2026',
-                  'statusText': '⚠️ เลยกำหนดแล้ว 2 วัน',
+                  'type': 'พ.ร.บ.',
+                  'motoLabel': 'Honda Giorno+ (1กข 9999)',
+                  'detailText': 'ครบกำหนด 5 ธ.ค. 69',
+                  'statusText': 'อีก 3 วัน',
+                  'isOverdue': false,
                 },
                 {
                   'type': 'ใบขับขี่',
                   'motoLabel': '',
-                  'dateStr': '24/10/2026',
-                  'statusText': '⏳ อีก 7 วัน',
+                  'detailText': 'ครบกำหนด 9 ธ.ค. 69',
+                  'statusText': 'อีก 7 วัน',
+                  'isOverdue': false,
                 },
               ],
             );
@@ -112,10 +116,8 @@ class TestNotiButton extends StatelessWidget {
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text(
-                    '✅ ส่งข้อความตัวอย่างเข้า LINE สำเร็จ! เปิดเช็คใน LINE ได้เลยครับ',
-                  ),
-                  backgroundColor: Colors.green,
+                  content: Text('ส่งการ์ดตัวอย่างเข้า LINE เรียบร้อยแล้ว'),
+                  backgroundColor: Color(0xFF06C755),
                 ),
               );
             }
@@ -123,11 +125,11 @@ class TestNotiButton extends StatelessWidget {
         }
       }
     } catch (e) {
-      print("Error in Test Noti: $e");
+      debugPrint('Error in Test Noti: $e');
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('❌ เกิดข้อผิดพลาด: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
       }
     }
   }
@@ -136,10 +138,10 @@ class TestNotiButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ElevatedButton.icon(
       onPressed: () => _handleTestNoti(context),
-      icon: const Icon(Icons.notifications_active),
-      label: const Text('ทดสอบแจ้งเตือนวันหมดอายุผ่าน LINE'),
+      icon: const Icon(Icons.notifications_active_outlined),
+      label: const Text('ทดสอบส่งการ์ดแจ้งเตือนผ่าน LINE'),
       style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.green, // ใช้สีเขียวให้ล้อกับ LINE
+        backgroundColor: const Color(0xFF06C755),
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

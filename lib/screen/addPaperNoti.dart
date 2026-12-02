@@ -301,7 +301,8 @@ class _AddPaperNotificationScreenState
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
-          value: _selectedPaperType,
+          isExpanded: true,
+          initialValue: _selectedPaperType,
           decoration: InputDecoration(
             filled: true,
             fillColor: Colors.grey[200],
@@ -362,11 +363,6 @@ class _AddPaperNotificationScreenState
   @override
   Widget build(BuildContext context) {
     final colors = context.watch<ThemeProvider>().colors;
-    final bool showPrice = [
-      'พ.ร.บ.',
-      'ภาษีประจำปี',
-      'ประกันภัย',
-    ].contains(_selectedPaperType);
 
     return Scaffold(
       appBar: AppBar(
@@ -394,10 +390,10 @@ class _AddPaperNotificationScreenState
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: colors.primary.withOpacity(0.08),
+                          color: colors.primary.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: colors.primary.withOpacity(0.3),
+                            color: colors.primary.withValues(alpha: 0.3),
                           ),
                         ),
                         child: Row(
@@ -407,11 +403,13 @@ class _AddPaperNotificationScreenState
                               color: colors.primary,
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              widget.motoLabel,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: colors.primary,
+                            Expanded(
+                              child: Text(
+                                widget.motoLabel,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.primary,
+                                ),
                               ),
                             ),
                           ],

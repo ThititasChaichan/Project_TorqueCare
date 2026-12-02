@@ -6,8 +6,17 @@ class MotoProvider extends ChangeNotifier {
   int _lastIndex = 0;
   int get lastIndex => _lastIndex;
 
+  int _dataVersion = 0;
+  int get dataVersion => _dataVersion;
+
   void setIndex(int index) {
+    if (_lastIndex == index) return;
     _lastIndex = index;
+  }
+
+  /// แจ้งทุกแท็บว่ามีการเพิ่ม/แก้ไขข้อมูล (เช่น เติมน้ำมัน, ติ๊กเช็คระยะ, เพิ่มแจ้งเตือน) เพื่อซิงก์เงียบๆ พื้นหลัง
+  void notifyDataChanged() {
+    _dataVersion++;
     notifyListeners();
   }
 
@@ -86,7 +95,22 @@ class MotoProvider extends ChangeNotifier {
   Future<void> _refreshSelectedMotoProfile() async {
     final current = selectedMoto;
     if (current == null || current.isEmpty) {
-      _selectedMotoProfile = null;
+      if (_selectedMotoProfile != null || _isLoadingProfile) {
+        _selectedMotoProfile = null;
+        _isLoadingProfile = false;
+        notifyListeners();
+      }
+      return;
+    }
+
+    final b = (current['brand'] ?? '').toString().trim();
+    final m = (current['model'] ?? '').toString().trim();
+    final y = (current['year'] ?? '').toString().trim();
+    final key = _cacheKey(b, m, y);
+
+    // ถ้ามีใน Memory Cache อยู่แล้ว อัปเดตทันทีโดยไม่ต้อง notifyListeners ซ้ำหลายรอบ
+    if (_profileCache.containsKey(key)) {
+      _selectedMotoProfile = _profileCache[key];
       _isLoadingProfile = false;
       notifyListeners();
       return;
@@ -94,7 +118,6 @@ class MotoProvider extends ChangeNotifier {
 
     final targetId = current['id'];
     _isLoadingProfile = true;
-    notifyListeners();
 
     final profile = await fetchProfileForMotoMap(current);
     // ป้องกัน race condition กรณีผู้ใช้สลับคันระหว่างโหลด
@@ -173,7 +196,18 @@ class MotoProvider extends ChangeNotifier {
       }
     }
 
-    // ถ้าเปลี่ยนคันหรือเปลี่ยนรุ่น/ปี ให้ล้างโปรไฟล์คันเก่าทันทีไม่ให้สเปคคันเก่าค้างข้ามคัน
+    final b = (copied['brand'] ?? '').toString().trim();
+    final m = (copied['model'] ?? '').toString().trim();
+    final y = (copied['year'] ?? '').toString().trim();
+    final cachedProfile = _profileCache[_cacheKey(b, m, y)];
+
+    if (cachedProfile != null) {
+      _selectedMotoProfile = cachedProfile;
+      _isLoadingProfile = false;
+      notifyListeners();
+      return;
+    }
+
     if (prevId != id ||
         prevBrand != copied['brand'] ||
         prevModel != copied['model'] ||
@@ -205,6 +239,7 @@ class MotoProvider extends ChangeNotifier {
         };
       }
     }
+    _dataVersion++;
     notifyListeners();
   }
 }

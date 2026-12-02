@@ -26,26 +26,64 @@ class _NotificationScreenState extends State<NotificationScreen> {
     {"icon": Icons.construction_rounded, "text": "แจ้งเตือนงานบริการ"},
   ];
 
+  static const List<String> _thaiMonthsShort = [
+    '',
+    'ม.ค.',
+    'ก.พ.',
+    'มี.ค.',
+    'เม.ย.',
+    'พ.ค.',
+    'มิ.ย.',
+    'ก.ค.',
+    'ส.ค.',
+    'ก.ย.',
+    'ต.ค.',
+    'พ.ย.',
+    'ธ.ค.',
+  ];
+
   List<Map<String, dynamic>> _notifications = [];
   Map<String, int> _motoDistanceMap = {};
   bool _isLoading = true;
   String? _lastMotoId;
+  int _lastDataVersion = -1;
   bool _initialized = false;
   int _fetchSeq = 0;
+
+  // ตัวกรองหมวดหมู่สไตล์เดียวกับหน้าประวัติ: 0 = ทั้งหมด, 1 = เอกสาร, 2 = บริการ
+  int _selectedCategoryFilter = 0;
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+  bool _showSearchBar = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
-        ?.toString();
+    final provider = context.watch<MotoProvider>();
+    final motoId = provider.selectedMoto?['id']?.toString();
+    final dataVer = provider.dataVersion;
+
     if (!_initialized || motoId != _lastMotoId) {
       _initialized = true;
       _lastMotoId = motoId;
+      _lastDataVersion = dataVer;
       _fetchNotifications(targetMotoId: motoId);
+    } else if (dataVer != _lastDataVersion) {
+      _lastDataVersion = dataVer;
+      _fetchNotifications(targetMotoId: motoId, silent: true);
     }
   }
 
-  Future<void> _fetchNotifications({String? targetMotoId}) async {
+  Future<void> _fetchNotifications({
+    String? targetMotoId,
+    bool silent = false,
+  }) async {
     final int seq = ++_fetchSeq;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
@@ -53,7 +91,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       return;
     }
 
-    if (mounted) {
+    if (mounted && !silent) {
       setState(() {
         _isLoading = true;
         _notifications = [];
@@ -100,13 +138,15 @@ class _NotificationScreenState extends State<NotificationScreen> {
     };
 
     try {
-      final motosQuery = await userRef.collection('motos').get();
-      if (!mounted || seq != _fetchSeq) return;
-
+      // ใช้ข้อมูลรถที่โหลดไว้แล้วใน MotoProvider ทันที ไม่ต้องรอคิวรี motos ซ้ำอีกรอบ
       final Map<String, String> motoLabelMap = {};
       final Map<String, int> motoDistanceMap = {};
-      for (var doc in motosQuery.docs) {
-        final d = doc.data();
+      final cachedMotos = provider.motoList.isNotEmpty
+          ? provider.motoList
+          : (provider.selectedMoto != null ? [provider.selectedMoto!] : const []);
+      for (final d in cachedMotos) {
+        final id = (d['id'] ?? '').toString();
+        if (id.isEmpty) continue;
         final brand = (d['brand'] ?? '').toString().trim();
         final model = (d['model'] ?? '').toString().trim();
         final variant = (d['variant'] ?? '').toString().trim();
@@ -116,10 +156,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
           model,
           if (variant.isNotEmpty) '• $variant',
         ].where((s) => s.isNotEmpty).join(' ');
-        motoLabelMap[doc.id] = plate.isNotEmpty
+        motoLabelMap[id] = plate.isNotEmpty
             ? '$labelParts ($plate)'
             : labelParts;
-        motoDistanceMap[doc.id] = (d['distance'] as num?)?.toInt() ?? 0;
+        motoDistanceMap[id] = (d['distance'] as num?)?.toInt() ?? 0;
       }
 
       // ดึงเฉพาะรถคันที่เลือกบนแถบด้านบนเท่านั้น
@@ -229,96 +269,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         return tA.compareTo(tB);
       });
 
-      final DateTime now = DateTime.now();
-      final DateTime today = DateTime(now.year, now.month, now.day);
-
-      for (var data in tempList) {
-        final String type = (data['type'] ?? '').toString();
-        final String docId = (data['docId'] ?? '').toString();
-        final String mId = (data['motoId'] ?? '').toString();
-        final String? motoLabel = (data['motoLabel'] ?? data['model'])
-            ?.toString();
-
-        final dynamic nextKmVal = data['next_km'];
-        final int? nextKm = nextKmVal is num
-            ? nextKmVal.toInt()
-            : (nextKmVal != null ? int.tryParse(nextKmVal.toString()) : null);
-        if (nextKm != null && mId.isNotEmpty) {
-          await NotificationService().checkAndTriggerMileageAlert(
-            docId: docId,
-            type: type,
-            nextKm: nextKm,
-            currentKm: motoDistanceMap[mId] ?? 0,
-            motoLabel: motoLabel,
-          );
-        }
-
-        final Timestamp? expiryTimestamp = data['expiry_date'] as Timestamp?;
-        if (expiryTimestamp == null) continue;
-
-        final DateTime expiryDate = expiryTimestamp.toDate();
-        final DateTime expiryDay = DateTime(
-          expiryDate.year,
-          expiryDate.month,
-          expiryDate.day,
-        );
-        final int diffDays = expiryDay.difference(today).inDays;
-
-        if (diffDays < 0 || (diffDays == 0 && expiryDate.isBefore(now))) {
-          await NotificationService().showOverdueNotificationOnce(
-            id: '${docId}overdue'.hashCode.abs(),
-            docId: docId,
-            title: '⚠️ เลยกำหนดแล้ว: $type',
-            body:
-                'หมดอายุตั้งแต่ ${DateFormat('dd/MM/yyyy').format(expiryDate)} โปรดรีบดำเนินการ',
-            motoLabel: motoLabel,
-          );
-        } else {
-          final String body =
-              'จะหมดอายุในวันที่ ${DateFormat('dd/MM/yyyy').format(expiryDate)} โปรดเตรียมตัวดำเนินการ';
-          final schedules = [
-            {'days': 7, 'label': '(อีก 7 วัน)', 'suffix': '7'},
-            {'days': 3, 'label': '(อีก 3 วัน)', 'suffix': '3'},
-            {'days': 0, 'label': '(วันนี้!)', 'suffix': '0'},
-          ];
-
-          for (var schedule in schedules) {
-            final int days = schedule['days'] as int;
-            final String suffix = schedule['suffix'] as String;
-
-            if (diffDays == days) {
-              await NotificationService().sendLineAlertOnce(
-                docId: docId,
-                suffix: suffix,
-                title: 'ใกล้หมดอายุ: $type ${schedule['label']}',
-                body: body,
-                motoLabel: motoLabel,
-              );
-            }
-
-            DateTime scheduleTime = expiryDate.subtract(Duration(days: days));
-            scheduleTime = DateTime(
-              scheduleTime.year,
-              scheduleTime.month,
-              scheduleTime.day,
-              9,
-              0,
-            );
-
-            if (scheduleTime.isAfter(now)) {
-              await NotificationService().scheduleNotificationOnce(
-                id: '$docId$suffix'.hashCode.abs(),
-                docId: docId,
-                daysSuffix: suffix,
-                title: 'ใกล้หมดอายุ: $type ${schedule['label']}',
-                body: body,
-                scheduledDate: scheduleTime,
-              );
-            }
-          }
-        }
-      }
-
+      // แสดงผลขึ้นหน้าจอทันทีโดยไม่รอการตั้งเวลา Local Notification พื้นหลัง
       if (mounted && seq == _fetchSeq) {
         setState(() {
           _motoDistanceMap = motoDistanceMap;
@@ -335,7 +286,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   Future<void> _handleMenuSelected(BuildContext context, int index) async {
-    final moto = context.read<MotoProvider>().selectedMoto;
+    final provider = context.read<MotoProvider>();
+    final moto = provider.selectedMoto;
     final String motoId = moto?['id']?.toString() ?? '';
     final String motoLabel = moto != null
         ? '${moto['brand'] ?? ''} ${moto['model'] ?? ''}'.trim()
@@ -362,7 +314,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
 
     if (result == true && mounted) {
-      _fetchNotifications();
+      provider.notifyDataChanged();
+      NotificationService().fetchAndScheduleNotifications(force: true);
     }
   }
 
@@ -370,6 +323,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     BuildContext context,
     Map<String, dynamic> data,
   ) async {
+    final provider = context.read<MotoProvider>();
     final String category = data['category'] ?? '';
     final String motoId = data['motoId'] ?? '';
     final String motoLabel = (data['motoLabel'] ?? data['model'] ?? '')
@@ -398,17 +352,205 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
 
     if (result == true && mounted) {
-      _fetchNotifications();
+      provider.notifyDataChanged();
+      NotificationService().fetchAndScheduleNotifications(force: true);
     }
   }
 
-  Widget _buildNotificationItem(Map<String, dynamic> data) {
-    final type = (data['type'] ?? 'ไม่ระบุประเภท').toString();
-    final category = (data['category'] ?? '').toString();
+  String _formatThaiDate(DateTime? date) {
+    if (date == null) return 'ไม่มีกำหนด';
+    final year = (date.year + 543) % 100;
+    return '${date.day} ${_thaiMonthsShort[date.month]} $year';
+  }
+
+  Widget _buildSearchBarWidget(AppColors colors) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: _searchCtrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: 'ค้นหารายการแจ้งเตือน...',
+          hintStyle: TextStyle(fontSize: 13, color: Colors.grey[400]),
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.clear_rounded, size: 18),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                )
+              : null,
+          filled: true,
+          fillColor: colors.surface,
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 10,
+            horizontal: 14,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: colors.primary, width: 1.5),
+          ),
+        ),
+        onChanged: (val) => setState(() => _searchQuery = val),
+      ),
+    );
+  }
+
+  Widget _buildFilterRow(
+    AppColors colors,
+    int totalCount,
+    int serviceCount,
+    int docCount,
+  ) {
+    final filters = [
+      {'title': 'ทั้งหมด', 'count': totalCount, 'filter': 0},
+      {'title': 'บริการ', 'count': serviceCount, 'filter': 2},
+      {'title': 'เอกสาร', 'count': docCount, 'filter': 1},
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          ...filters.map((f) {
+            final filterVal = f['filter'] as int;
+            final isSelected = _selectedCategoryFilter == filterVal;
+
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () =>
+                      setState(() => _selectedCategoryFilter = filterVal),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? colors.primary.withValues(alpha: 0.12)
+                          : colors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected
+                            ? colors.primary
+                            : Colors.grey.withValues(alpha: 0.2),
+                        width: isSelected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${f['title']} (${f['count']})',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: isSelected
+                                ? colors.primary
+                                : Colors.grey[700],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              setState(() {
+                _showSearchBar = !_showSearchBar;
+                if (!_showSearchBar) {
+                  _searchCtrl.clear();
+                  _searchQuery = '';
+                }
+              });
+            },
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: _showSearchBar ? colors.primary : colors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _showSearchBar
+                      ? colors.primary
+                      : Colors.grey.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Icon(
+                _showSearchBar ? Icons.close_rounded : Icons.search_rounded,
+                size: 18,
+                color: _showSearchBar ? Colors.white : Colors.grey[700],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotificationContainer(
+    List<Map<String, dynamic>> list,
+    AppColors colors,
+  ) {
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.grey.withValues(alpha: 0.15),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: List.generate(list.length, (i) {
+          final isLast = i == list.length - 1;
+          return _buildNotificationRow(list[i], colors, isLast: isLast);
+        }),
+      ),
+    );
+  }
+
+  Widget _buildNotificationRow(
+    Map<String, dynamic> data,
+    AppColors colors, {
+    required bool isLast,
+  }) {
+    final type = (data['type'] ?? 'ไม่ระบุรายการ').toString();
+    final category = (data['category'] ?? 'บริการ').toString();
+    final isDoc = category == 'เอกสาร';
+    final categoryColor = isDoc ? colors.docBadge : colors.serviceBadge;
+    final IconData categoryIcon = isDoc
+        ? Icons.description_outlined
+        : Icons.construction_outlined;
+
     final String mId = (data['motoId'] ?? '').toString();
-    final String selectedOpt = (data['selected_option'] ?? '')
-        .toString()
-        .trim();
     final Timestamp? expiryTimestamp = data['expiry_date'] as Timestamp?;
     final DateTime? expiryDate = expiryTimestamp?.toDate();
 
@@ -418,93 +560,210 @@ class _NotificationScreenState extends State<NotificationScreen> {
         : (nextKmVal != null ? int.tryParse(nextKmVal.toString()) : null);
     final int currentKm = _motoDistanceMap[mId] ?? 0;
 
-    bool isExpiredOrClose = false;
-    String primaryRightLabel = 'วันครบกำหนด';
-    String primaryRightValue = 'ไม่มีกำหนด';
-    String? secondaryRightValue;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final int? daysLeft = expiryDate != null
+        ? DateTime(
+            expiryDate.year,
+            expiryDate.month,
+            expiryDate.day,
+          ).difference(today).inDays
+        : null;
+    final int? kmLeft = (nextKm != null && mId.isNotEmpty && currentKm > 0)
+        ? (nextKm - currentKm)
+        : null;
 
-    if (expiryDate != null) {
-      primaryRightValue = DateFormat('dd MMM yyyy').format(expiryDate);
-      if (expiryDate.difference(DateTime.now()).inDays <= 30) {
-        isExpiredOrClose = true;
-      }
-      if (nextKm != null) {
-        secondaryRightValue = '${NumberFormat('#,###').format(nextKm)} กม.';
-      }
-    } else if (nextKm != null) {
-      primaryRightLabel = 'รอบเลขไมล์';
-      primaryRightValue = '${NumberFormat('#,###').format(nextKm)} กม.';
+    final bool isOverdue =
+        (daysLeft != null && daysLeft < 0) || (kmLeft != null && kmLeft < 0);
+    final bool isUrgent =
+        !isOverdue &&
+        ((daysLeft != null && daysLeft <= 30) ||
+            (kmLeft != null && kmLeft <= 1000));
+
+    final String statusLabel;
+    final Color statusColor;
+    if (isOverdue) {
+      statusLabel = 'เลยกำหนด';
+      statusColor = const Color(0xFFDC2626);
+    } else if (isUrgent) {
+      statusLabel = 'ใกล้ถึง';
+      statusColor = const Color(0xFFD97706);
+    } else if (expiryDate != null || nextKm != null) {
+      statusLabel = 'ปกติ';
+      statusColor = const Color(0xFF16A34A);
+    } else {
+      statusLabel = 'ยังไม่ระบุ';
+      statusColor = Colors.grey;
     }
 
-    if (nextKm != null && mId.isNotEmpty && (nextKm - currentKm) <= 500) {
-      isExpiredOrClose = true;
-    }
-
-    final IconData categoryIcon = category == 'บริการ'
-        ? Icons.construction_rounded
-        : Icons.description;
-
-    final String baseSubtitle =
-        (data['motoLabel'] != null && (data['motoLabel'] as String).isNotEmpty)
-        ? '$category • ${data['motoLabel']}'
-        : category;
-
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: category == 'บริการ'
-              ? context.read<ThemeProvider>().colors.serviceBadge
-              : context.read<ThemeProvider>().colors.docBadge,
-          child: Icon(categoryIcon, color: Colors.white),
+    return InkWell(
+      onTap: () => _handleEdit(context, data),
+      child: Container(
+        decoration: BoxDecoration(
+          border: isLast
+              ? null
+              : Border(
+                  bottom: BorderSide(
+                    color: Colors.grey.withValues(alpha: 0.12),
+                    width: 1,
+                  ),
+                ),
         ),
-        title: Text(
-          type,
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
-        ),
-        subtitle: Text(
-          selectedOpt.isNotEmpty
-              ? '$baseSubtitle\nสเปค/ยี่ห้อ: $selectedOpt'
-              : baseSubtitle,
-          style: const TextStyle(fontSize: 12.5),
-        ),
-        isThreeLine: selectedOpt.isNotEmpty,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Icon Badge (สไตล์เดียวกับหน้าประวัติ)
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: categoryColor.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(categoryIcon, color: categoryColor, size: 22),
+            ),
+            const SizedBox(width: 12),
+
+            // ชื่อรายการ + หมวดหมู่ + กำหนดการสั้นกระชับ (ไม่ซ้ำชื่อรถ/สเปครกตา)
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          type,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E293B),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: categoryColor.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: categoryColor.withValues(alpha: 0.2),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          category,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: categoryColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (expiryDate != null)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.calendar_today_outlined,
+                              size: 12,
+                              color: isOverdue
+                                  ? statusColor
+                                  : Colors.grey[600],
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatThaiDate(expiryDate),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isOverdue
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                                color: isOverdue
+                                    ? statusColor
+                                    : Colors.grey[600],
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (nextKm != null)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.speed_rounded,
+                              size: 12,
+                              color: (kmLeft != null && kmLeft < 0)
+                                  ? statusColor
+                                  : colors.primary,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${NumberFormat('#,###').format(nextKm)} กม.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: (kmLeft != null && kmLeft < 0)
+                                    ? statusColor
+                                    : colors.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (expiryDate == null && nextKm == null)
+                        Text(
+                          'ไม่มีกำหนด',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey[500],
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+
+            // สถานะสั้นกระชับ + ปุ่มแก้ไข (วางจังหวะเดียวกับหน้าประวัติ)
             Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  primaryRightLabel,
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-                Text(
-                  primaryRightValue,
+                  statusLabel,
                   style: TextStyle(
+                    fontSize: 12.5,
                     fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                    color: isExpiredOrClose ? Colors.red : Colors.black87,
+                    color: statusColor,
                   ),
                 ),
-                if (secondaryRightValue != null)
-                  Text(
-                    secondaryRightValue,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: isExpiredOrClose ? Colors.red : Colors.blueGrey,
-                    ),
+                const SizedBox(height: 2),
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: Colors.grey[400],
                   ),
+                  onPressed: () => _handleEdit(context, data),
+                  tooltip: 'แก้ไขรายการ',
+                ),
               ],
-            ),
-            const SizedBox(width: 4),
-            IconButton(
-              icon: const Icon(Icons.edit_outlined, color: Colors.grey),
-              onPressed: () => _handleEdit(context, data),
             ),
           ],
         ),
@@ -517,58 +776,125 @@ class _NotificationScreenState extends State<NotificationScreen> {
     final colors = context.watch<ThemeProvider>().colors;
     final selectedMoto = context.watch<MotoProvider>().selectedMoto;
 
+    // กรองตามคำค้นหา
+    List<Map<String, dynamic>> searchScoped = _notifications;
+    if (_searchQuery.trim().isNotEmpty) {
+      final q = _searchQuery.trim().toLowerCase();
+      searchScoped = _notifications.where((item) {
+        final type = (item['type'] ?? '').toString().toLowerCase();
+        final cat = (item['category'] ?? '').toString().toLowerCase();
+        return type.contains(q) || cat.contains(q);
+      }).toList();
+    }
+
+    int docCount = 0;
+    int serviceCount = 0;
+    for (final n in searchScoped) {
+      if (n['category'] == 'เอกสาร') {
+        docCount++;
+      } else if (n['category'] == 'บริการ') {
+        serviceCount++;
+      }
+    }
+
+    List<Map<String, dynamic>> displayedList = searchScoped;
+    if (_selectedCategoryFilter == 1) {
+      displayedList = searchScoped
+          .where((n) => n['category'] == 'เอกสาร')
+          .toList();
+    } else if (_selectedCategoryFilter == 2) {
+      displayedList = searchScoped
+          .where((n) => n['category'] == 'บริการ')
+          .toList();
+    }
+
     return Scaffold(
       backgroundColor: colors.background,
       body: Stack(
         children: [
           Positioned.fill(
-            child: _isLoading
-                ? Center(child: UiverseLoader())
-                : RefreshIndicator(
-                    color: colors.primary,
-                    backgroundColor: colors.surface,
-                    onRefresh: () => _fetchNotifications(
-                      targetMotoId: selectedMoto?['id']?.toString(),
-                    ),
-                    child: _notifications.isEmpty
-                        ? ListView(
-                            physics: const AlwaysScrollableScrollPhysics(
-                              parent: BouncingScrollPhysics(),
-                            ),
-                            padding: const EdgeInsets.fromLTRB(20, 32, 20, 96),
-                            children: [
-                              AppEmptyStateCard(
-                                colors: colors,
-                                icon: Icons.notifications_active_outlined,
-                                title: 'ยังไม่มีรายการแจ้งเตือนสำหรับรถคันนี้',
-                                subtitle:
-                                    'ตั้งเตือนรอบเช็คระยะอะไหล่ตามคู่มือรถ หรือวันต่ออายุ พ.ร.บ. ภาษี และประกันภัย เพื่อให้แอปและ LINE คอยเตือนล่วงหน้า',
-                                actionLabel: 'แจ้งเตือนงานบริการ',
-                                actionIcon: Icons.construction_rounded,
-                                onAction: () => _handleMenuSelected(context, 1),
-                                secondaryActionLabel: 'แจ้งเตือนเอกสาร',
-                                secondaryActionIcon: Icons.description_outlined,
-                                onSecondaryAction: () =>
-                                    _handleMenuSelected(context, 0),
+            child: RepaintBoundary(
+              child: _isLoading
+                  ? Center(child: UiverseLoader())
+                  : RefreshIndicator(
+                      color: colors.primary,
+                      backgroundColor: colors.surface,
+                      onRefresh: () => _fetchNotifications(
+                        targetMotoId: selectedMoto?['id']?.toString(),
+                      ),
+                      child: _notifications.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
                               ),
-                            ],
-                          )
-                        : ListView.builder(
-                            physics: const AlwaysScrollableScrollPhysics(
-                              parent: BouncingScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                24,
+                                16,
+                                96,
+                              ),
+                              children: [
+                                AppEmptyStateCard(
+                                  colors: colors,
+                                  icon: Icons.notifications_active_outlined,
+                                  title: 'ยังไม่มีรายการแจ้งเตือนสำหรับรถคันนี้',
+                                  subtitle:
+                                      'ตั้งเตือนรอบเช็คระยะอะไหล่ตามคู่มือรถ หรือวันต่ออายุ พ.ร.บ. ภาษี และประกันภัย เพื่อให้แอปและ LINE คอยเตือนล่วงหน้า',
+                                  actionLabel: 'แจ้งเตือนงานบริการ',
+                                  actionIcon: Icons.construction_rounded,
+                                  onAction: () =>
+                                      _handleMenuSelected(context, 1),
+                                  secondaryActionLabel: 'แจ้งเตือนเอกสาร',
+                                  secondaryActionIcon:
+                                      Icons.description_outlined,
+                                  onSecondaryAction: () =>
+                                      _handleMenuSelected(context, 0),
+                                ),
+                              ],
+                            )
+                          : ListView(
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                12,
+                                16,
+                                96,
+                              ),
+                              children: [
+                                if (_showSearchBar)
+                                  _buildSearchBarWidget(colors),
+                                _buildFilterRow(
+                                  colors,
+                                  searchScoped.length,
+                                  serviceCount,
+                                  docCount,
+                                ),
+                                const SizedBox(height: 6),
+                                if (displayedList.isEmpty)
+                                  AppEmptyStateCard(
+                                    colors: colors,
+                                    compact: true,
+                                    icon: _searchQuery.trim().isNotEmpty
+                                        ? Icons.search_off_rounded
+                                        : Icons.notifications_none_rounded,
+                                    title: _searchQuery.trim().isNotEmpty
+                                        ? 'ไม่พบรายการที่ค้นหา'
+                                        : 'ยังไม่มีรายการแจ้งเตือนในหมวดนี้',
+                                    subtitle: _searchQuery.trim().isNotEmpty
+                                        ? 'ลองตรวจสอบคำสะกด หรือล้างคำค้นหาเพื่อดูทั้งหมด'
+                                        : 'สามารถกดปุ่ม + ด้านล่างเพื่อเพิ่มการแจ้งเตือนใหม่ได้ทันที',
+                                  )
+                                else
+                                  _buildNotificationContainer(
+                                    displayedList,
+                                    colors,
+                                  ),
+                              ],
                             ),
-                            padding: const EdgeInsets.only(
-                              top: 10,
-                              bottom: 80,
-                            ),
-                            itemCount: _notifications.length,
-                            itemBuilder: (context, index) {
-                              return _buildNotificationItem(
-                                _notifications[index],
-                              );
-                            },
-                          ),
-                  ),
+                    ),
+            ),
           ),
           Positioned.fill(
             child: ExpandableFab(

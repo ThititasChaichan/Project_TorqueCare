@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../line_notification_service.dart';
 import '../moto_provider.dart';
 import '../motorcycle_catalog_model.dart';
 import '../reminder_helper.dart';
@@ -13,6 +11,7 @@ import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
 import 'empty_state_card.dart';
 import 'fuel_bottom_sheet.dart';
+import 'report_export_sheet.dart';
 import 'uiverse_loader.dart';
 
 class ReportScreen extends StatefulWidget {
@@ -27,6 +26,7 @@ class _ReportScreenState extends State<ReportScreen> {
   List<Map<String, dynamic>> _activeReminders = [];
   bool _isLoading = true;
   String? _lastMotoId;
+  int _lastDataVersion = -1;
   bool _initialized = false;
   int _fetchSeq = 0;
 
@@ -195,16 +195,30 @@ class _ReportScreenState extends State<ReportScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
-        ?.toString();
+    final provider = context.watch<MotoProvider>();
+    final motoId = provider.selectedMoto?['id']?.toString();
+    final dataVer = provider.dataVersion;
+
     if (!_initialized || motoId != _lastMotoId) {
       _initialized = true;
       _lastMotoId = motoId;
+      _lastDataVersion = dataVer;
+      final now = DateTime.now();
+      _selectedMonth = DateTime(now.year, now.month, 1);
+      _selectedYearForMonthly = now.year;
+      _yearA = now.year;
+      _yearB = now.year - 1;
       _fetchHistoryData(targetMotoId: motoId);
+    } else if (dataVer != _lastDataVersion) {
+      _lastDataVersion = dataVer;
+      _fetchHistoryData(targetMotoId: motoId, silent: true);
     }
   }
 
-  Future<void> _fetchHistoryData({String? targetMotoId}) async {
+  Future<void> _fetchHistoryData({
+    String? targetMotoId,
+    bool silent = false,
+  }) async {
     final int seq = ++_fetchSeq;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
@@ -212,7 +226,7 @@ class _ReportScreenState extends State<ReportScreen> {
       return;
     }
 
-    if (mounted) {
+    if (mounted && !silent) {
       setState(() {
         _isLoading = true;
         _historyList = [];
@@ -344,25 +358,6 @@ class _ReportScreenState extends State<ReportScreen> {
           _historyList = tempHistory;
           _activeReminders = tempReminders;
           _isLoading = false;
-
-          // ถ้าเดือนปัจจุบันไม่มีข้อมูล ให้สลับไปเดือนล่าสุดที่มีบันทึกเพื่อให้เห็นกราฟทันที
-          if (tempHistory.isNotEmpty) {
-            final latestDate = _extractTimestamp(tempHistory.first);
-            if (latestDate != null) {
-              final hasCurrent = tempHistory.any((item) {
-                final d = _extractTimestamp(item);
-                return d != null &&
-                    d.year == _selectedMonth.year &&
-                    d.month == _selectedMonth.month;
-              });
-              if (!hasCurrent) {
-                _selectedMonth = DateTime(latestDate.year, latestDate.month, 1);
-                _selectedYearForMonthly = latestDate.year;
-                _yearA = latestDate.year;
-                _yearB = latestDate.year - 1;
-              }
-            }
-          }
         });
       }
     } catch (e) {
@@ -933,319 +928,193 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 
   // ===========================================================================
-  // Bottom Sheet สรุปปลายเดือน (ส่งเข้า LINE / คัดลอกข้อความ)
+  // ระบบส่งออกรายงานผล (CSV / PNG / LINE Flex / ข้อความสรุป)
   // ===========================================================================
 
-  String _composeMonthlyDigestText({
+  void _openExportSheet({
+    required AppColors colors,
     required Map<String, dynamic>? moto,
-    required DateTime month,
-    required double totalCost,
-    required double fuelCost,
-    required int fuelCount,
-    required double serviceCost,
-    required int serviceCount,
-    required double docCost,
-    required int docCount,
-    required List<Map<String, dynamic>> itemBreakdown,
     required _ForecastSummary forecast,
+    ReportExportScope? forceScope,
   }) {
-    final brand = (moto?['brand'] ?? '').toString().trim();
-    final model = (moto?['model'] ?? '').toString().trim();
-    final variant = (moto?['variant'] ?? '').toString().trim();
-    final plate = formatPlateWithProvince(
-      moto?['plate'],
-      moto?['plateProvince'],
-    );
-    final odo = _getCurrentOdometer(moto);
-    final bikeName = [
-      brand,
-      model,
-      if (variant.isNotEmpty) '• $variant',
-    ].where((s) => s.isNotEmpty).join(' ');
+    final defaultScope = forceScope ??
+        (_activeTab == 0
+            ? ReportExportScope.month
+            : ReportExportScope.year);
+    final targetYear = _activeTab == 1
+        ? _selectedYearForMonthly
+        : (_activeTab == 2 ? _yearA : _selectedMonth.year);
 
-    final monthLabel = '${_thaiMonthsFull[month.month]} ${month.year + 543}';
-    final fmt = NumberFormat('#,##0');
-    final sb = StringBuffer();
-
-    sb.writeln('📊 สรุปการดูแลรถประจำเดือน$monthLabel');
-    if (bikeName.isNotEmpty) {
-      sb.writeln('🏍️ $bikeName ($plate)');
-    }
-    if (odo > 0) {
-      sb.writeln('🛣️ เลขไมล์ปัจจุบัน: ${fmt.format(odo)} กม.');
-    }
-    sb.writeln('────────────────────');
-    sb.writeln(
-      '💰 ยอดใช้จ่ายเดือนนี้: ฿${fmt.format(totalCost)} (${fuelCount + serviceCount + docCount} รายการ)',
+    showReportExportSheet(
+      context: context,
+      colors: colors,
+      moto: moto,
+      allHistoryItems: _historyList,
+      selectedMonth: _selectedMonth,
+      selectedYear: targetYear,
+      initialScope: defaultScope,
+      upcomingForecast: forecast.upcomingItems
+          .map(
+            (f) => ReportExportForecastItem(
+              title: f.title,
+              dueLabel: f.dueLabel,
+              isOverdue: f.isOverdue,
+              estimatedCost: f.estimatedCost,
+            ),
+          )
+          .toList(),
+      isLineLinked: _isLineLinked,
+      lineUserId: _lineUserId,
     );
-    if (fuelCount > 0 || serviceCount > 0 || docCount > 0) {
-      if (fuelCount > 0) {
-        sb.writeln(
-          ' • เติมน้ำมันเชื้อเพลิง: ฿${fmt.format(fuelCost)} ($fuelCount ครั้ง)',
-        );
-      }
-      sb.writeln(
-        ' • งานซ่อมบำรุง: ฿${fmt.format(serviceCost)} ($serviceCount ครั้ง)',
-      );
-      sb.writeln(' • งานเอกสาร: ฿${fmt.format(docCost)} ($docCount ครั้ง)');
-    }
-    if (itemBreakdown.isNotEmpty) {
-      final top = itemBreakdown.first;
-      sb.writeln(
-        '🏆 รายการหลัก: ${top['name']} (฿${fmt.format(top['cost'])})',
-      );
-    }
-    sb.writeln('────────────────────');
-    if (forecast.upcomingItems.isEmpty) {
-      sb.writeln('✅ แผน 30 วัน / 1,000 กม. ข้างหน้า: ยังไม่มีรายการครบกำหนด');
-    } else {
-      sb.writeln(
-        '🔮 งบที่ควรเตรียมรอบถัดไป: ~฿${fmt.format(forecast.totalEstimatedBudget)}',
-      );
-      for (final up in forecast.upcomingItems.take(4)) {
-        final priceTag = up.estimatedCost > 0
-            ? ' (~฿${fmt.format(up.estimatedCost)})'
-            : '';
-        sb.writeln(' • ${up.title}: ${up.dueLabel}$priceTag');
-      }
-      if (forecast.upcomingItems.length > 4) {
-        sb.writeln(
-          ' • และอีก ${forecast.upcomingItems.length - 4} รายการในแอป',
-        );
-      }
-    }
-    return sb.toString().trim();
   }
 
-  void _showMonthlyDigestSheet({
-    required AppColors colors,
-    required String digestText,
-    required String monthTitle,
-  }) {
-    bool isSendingLine = false;
-    final messenger = ScaffoldMessenger.of(context);
+  Widget _buildExportReportSectionCard(
+    AppColors colors,
+    Map<String, dynamic>? moto,
+    _ForecastSummary forecast,
+  ) {
+    final scopeSubtitle = _activeTab == 0
+        ? 'พร้อมส่งออกข้อมูลเดือน${_thaiMonthsFull[_selectedMonth.month]} ${_selectedMonth.year + 543} รายปี หรือสะสมทั้งหมด'
+        : 'เลือกรูปแบบไฟล์ตาราง รูปภาพสรุป หรือส่งการ์ดเข้าแชท LINE';
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          return Container(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              14,
-              20,
-              MediaQuery.of(context).padding.bottom + 20,
-            ),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
+    Widget buildFormatTag(IconData icon, String label, Color color) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.2)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
               ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.16)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                const SizedBox(height: 16),
-                Row(
+                child: Icon(
+                  Icons.file_download_outlined,
+                  color: colors.primary,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        Icons.summarize_rounded,
-                        color: colors.primary,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'สรุปปลายเดือน$monthTitle',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            'ส่งเก็บเข้าแชท LINE หรือคัดลอกข้อความสรุป',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  width: double.infinity,
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.grey.shade200),
-                  ),
-                  child: SingleChildScrollView(
-                    child: Text(
-                      digestText,
+                    Text(
+                      'ส่งออกรายงานผล',
                       style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.55,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
                         color: colors.textPrimary,
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: digestText),
-                          );
-                          if (!ctx.mounted) return;
-                          Navigator.pop(ctx);
-                          messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'คัดลอกข้อความสรุปปลายเดือนเรียบร้อยแล้ว',
-                              ),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        },
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: colors.primary,
-                          side: BorderSide(
-                            color: colors.primary.withValues(alpha: 0.5),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: const Text(
-                          'คัดลอกสรุป',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: isSendingLine
-                            ? null
-                            : () async {
-                                if (!_isLineLinked ||
-                                    _lineUserId == null ||
-                                    _lineUserId!.isEmpty) {
-                                  await Clipboard.setData(
-                                    ClipboardData(text: digestText),
-                                  );
-                                  if (!ctx.mounted) return;
-                                  Navigator.pop(ctx);
-                                  messenger.showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'บัญชียังไม่ได้เชื่อม LINE — คัดลอกข้อความสรุปให้แทนแล้ว (เชื่อม LINE ได้ที่หน้าตั้งค่า)',
-                                      ),
-                                      behavior: SnackBarBehavior.floating,
-                                    ),
-                                  );
-                                  return;
-                                }
-
-                                setSheetState(() => isSendingLine = true);
-                                final ok =
-                                    await LineNotificationService.sendCustomTextMessage(
-                                      lineUserId: _lineUserId!,
-                                      text: digestText,
-                                    );
-                                if (!ctx.mounted) return;
-                                setSheetState(() => isSendingLine = false);
-                                Navigator.pop(ctx);
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ok
-                                          ? 'ส่งรายงานสรุปปลายเดือนเข้า LINE เรียบร้อยแล้ว'
-                                          : 'ส่งเข้า LINE ไม่สำเร็จ กรุณาลองกดคัดลอกข้อความแทน',
-                                    ),
-                                    backgroundColor: ok
-                                        ? const Color(0xFF06C755)
-                                        : const Color(0xFFDC2626),
-                                    behavior: SnackBarBehavior.floating,
-                                  ),
-                                );
-                              },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF06C755),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        icon: isSendingLine
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.send_rounded, size: 17),
-                        label: Text(
-                          isSendingLine ? 'กำลังส่ง...' : 'ส่งเข้า LINE',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                    const SizedBox(height: 2),
+                    Text(
+                      scopeSubtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.textSecondary,
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              buildFormatTag(
+                Icons.table_chart_outlined,
+                'ไฟล์ CSV (Excel)',
+                const Color(0xFF0284C7),
+              ),
+              buildFormatTag(
+                Icons.image_outlined,
+                'รูปภาพสรุป PNG',
+                const Color(0xFF7C3AED),
+              ),
+              buildFormatTag(
+                Icons.send_rounded,
+                'การ์ด LINE',
+                const Color(0xFF06C755),
+              ),
+              buildFormatTag(
+                Icons.copy_rounded,
+                'ข้อความสรุป',
+                const Color(0xFF475569),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _openExportSheet(
+                colors: colors,
+                moto: moto,
+                forecast: forecast,
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: colors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.ios_share_rounded, size: 17),
+              label: const Text(
+                'เลือกรูปแบบและส่งออกรายงาน',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              ),
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
@@ -1277,8 +1146,6 @@ class _ReportScreenState extends State<ReportScreen> {
                   child: Text(
                     'เลือกเดือนที่ต้องการดูสถิติ',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 IconButton(
@@ -1287,121 +1154,142 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
               ],
             ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            content: SizedBox(
+              width: double.maxFinite,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final int cols = constraints.maxWidth < 250 ? 3 : 4;
+                  final double tileWidth =
+                      (constraints.maxWidth - ((cols - 1) * 8)) / cols;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        icon: const Icon(Icons.chevron_left_rounded),
-                        onPressed: () => setDialogState(() => pickerYear--),
-                      ),
-                      Text(
-                        'พ.ศ. $thaiYear',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: colors.primary,
+                      Container(
+                        margin: const EdgeInsets.symmetric(vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.chevron_right_rounded),
-                        onPressed: () => setDialogState(() => pickerYear++),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: List.generate(12, (index) {
-                    final monthNum = index + 1;
-                    final isSelected =
-                        pickerYear == _selectedMonth.year &&
-                        pickerMonth == monthNum;
-
-                    final hasData = _historyList.any((item) {
-                      final d = _extractTimestamp(item);
-                      return d != null &&
-                          d.year == pickerYear &&
-                          d.month == monthNum;
-                    });
-
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        setState(() {
-                          _selectedMonth = DateTime(pickerYear, monthNum, 1);
-                        });
-                        Navigator.pop(ctx);
-                      },
-                      child: Container(
-                        width: 68,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
                         decoration: BoxDecoration(
-                          color: isSelected
-                              ? colors.primary
-                              : hasData
-                              ? colors.primary.withValues(alpha: 0.08)
-                              : colors.background,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isSelected
-                                ? colors.primary
-                                : hasData
-                                ? colors.primary.withValues(alpha: 0.3)
-                                : Colors.grey.shade300,
-                          ),
+                          color: colors.primary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              _thaiMonthsShort[monthNum],
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: isSelected || hasData
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: isSelected
-                                    ? Colors.white
-                                    : hasData
-                                    ? colors.primary
-                                    : Colors.grey.shade600,
-                              ),
+                            IconButton(
+                              icon: const Icon(Icons.chevron_left_rounded),
+                              onPressed: () =>
+                                  setDialogState(() => pickerYear--),
                             ),
-                            if (hasData) ...[
-                              const SizedBox(height: 3),
-                              Container(
-                                width: 5,
-                                height: 5,
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? Colors.white
-                                      : colors.primary,
-                                  shape: BoxShape.circle,
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'พ.ศ. $thaiYear',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: colors.primary,
+                                  ),
                                 ),
                               ),
-                            ],
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.chevron_right_rounded),
+                              onPressed: () =>
+                                  setDialogState(() => pickerYear++),
+                            ),
                           ],
                         ),
                       ),
-                    );
-                  }),
-                ),
-              ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: List.generate(12, (index) {
+                          final monthNum = index + 1;
+                          final isSelected =
+                              pickerYear == _selectedMonth.year &&
+                              pickerMonth == monthNum;
+
+                          final hasData = _historyList.any((item) {
+                            final d = _extractTimestamp(item);
+                            return d != null &&
+                                d.year == pickerYear &&
+                                d.month == monthNum;
+                          });
+
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              setState(() {
+                                _selectedMonth = DateTime(
+                                  pickerYear,
+                                  monthNum,
+                                  1,
+                                );
+                              });
+                              Navigator.pop(ctx);
+                            },
+                            child: Container(
+                              width: tileWidth,
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? colors.primary
+                                    : hasData
+                                    ? colors.primary.withValues(alpha: 0.08)
+                                    : colors.background,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? colors.primary
+                                      : hasData
+                                      ? colors.primary.withValues(alpha: 0.3)
+                                      : Colors.grey.shade300,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _thaiMonthsShort[monthNum],
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: isSelected || hasData
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : hasData
+                                          ? colors.primary
+                                          : Colors.grey.shade600,
+                                    ),
+                                  ),
+                                  if (hasData) ...[
+                                    const SizedBox(height: 3),
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        color: isSelected
+                                            ? Colors.white
+                                            : colors.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           );
         },
@@ -1535,6 +1423,11 @@ class _ReportScreenState extends State<ReportScreen> {
                         _buildMonthComparisonView(colors)
                       else
                         _buildYearComparisonView(colors, moto),
+
+                      const SizedBox(height: 16),
+
+                      // 4. ส่วนส่งออกรายงานผล (CSV / PNG / LINE / ข้อความสรุป)
+                      _buildExportReportSectionCard(colors, moto, forecast),
                     ],
                   ],
                 ),
@@ -1609,6 +1502,7 @@ class _ReportScreenState extends State<ReportScreen> {
       child: Column(
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
                 width: 46,
@@ -1642,8 +1536,6 @@ class _ReportScreenState extends State<ReportScreen> {
                         fontWeight: FontWeight.bold,
                         color: colors.textPrimary,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -1654,12 +1546,53 @@ class _ReportScreenState extends State<ReportScreen> {
                         fontSize: 12,
                         color: colors.textSecondary,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
+              if (_historyList.isNotEmpty || _activeReminders.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _openExportSheet(
+                    colors: colors,
+                    moto: moto,
+                    forecast: forecast,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: colors.primary.withValues(alpha: 0.22),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.ios_share_rounded,
+                          size: 14,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'ส่งออก',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: colors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -1766,13 +1699,12 @@ class _ReportScreenState extends State<ReportScreen> {
                   Flexible(
                     child: Text(
                       'อัตราสิ้นเปลืองเชื้อเพลิงเฉลี่ย ${avgKmPerL.toStringAsFixed(1)} กม./ลิตร',
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
                         color: kFuelAccentColor,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -1793,11 +1725,12 @@ class _ReportScreenState extends State<ReportScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          title,
-          style: TextStyle(fontSize: 10.5, color: Colors.grey[600]),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            title,
+            style: TextStyle(fontSize: 10.5, color: Colors.grey[600]),
+          ),
         ),
         const SizedBox(height: 3),
         FittedBox(
@@ -1830,43 +1763,47 @@ class _ReportScreenState extends State<ReportScreen> {
     required String unit,
     required Color color,
   }) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: 11, color: Colors.grey[600]),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                value,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                ),
-              ),
-              const SizedBox(width: 3),
-              Text(
-                unit,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Colors.grey[600],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Column(
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  unit,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.grey[600],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1924,24 +1861,25 @@ class _ReportScreenState extends State<ReportScreen> {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: isSelected ? colors.primary : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isSelected ? Colors.white : colors.textSecondary,
-            ),
-            const SizedBox(width: 4),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: isSelected ? Colors.white : colors.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Text(
                 title,
                 style: TextStyle(
                   fontSize: 12,
@@ -1949,8 +1887,8 @@ class _ReportScreenState extends State<ReportScreen> {
                   color: isSelected ? Colors.white : colors.textSecondary,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2046,20 +1984,6 @@ class _ReportScreenState extends State<ReportScreen> {
           'ไมล์ที่บันทึกล่าสุด ${NumberFormat('#,###').format(monthMileages.first)} กม.';
     }
 
-    final digestText = _composeMonthlyDigestText(
-      moto: moto,
-      month: _selectedMonth,
-      totalCost: totalCost,
-      fuelCost: fuelCost,
-      fuelCount: fuelCount,
-      serviceCost: serviceCost,
-      serviceCount: serviceCount,
-      docCost: docCost,
-      docCount: docCount,
-      itemBreakdown: itemBreakdown,
-      forecast: forecast,
-    );
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2084,59 +2008,59 @@ class _ReportScreenState extends State<ReportScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'สรุปยอดเดือน$monthName $thaiYear',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: colors.textSecondary,
-                            fontWeight: FontWeight.w600,
-                          ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'สรุปยอดเดือน$monthName $thaiYear',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colors.textSecondary,
+                          fontWeight: FontWeight.w600,
                         ),
-                        const SizedBox(height: 6),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '฿${NumberFormat('#,##0').format(totalCost)}',
-                                  style: TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.bold,
-                                    color: colors.textPrimary,
-                                  ),
-                                ),
-                              ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.end,
+                        children: [
+                          Text(
+                            '฿${NumberFormat('#,##0').format(totalCost)}',
+                            style: TextStyle(
+                              fontSize: 28,
+                              height: 1.1,
+                              fontWeight: FontWeight.bold,
+                              color: colors.textPrimary,
                             ),
-                            const SizedBox(width: 8),
-                            Text(
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
                               '(${monthItems.length} รายการ)',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colors.textSecondary,
                               ),
                             ),
-                          ],
-                        ),
-                      ],
-                    ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
                   InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => _showMonthlyDigestSheet(
+                    onTap: () => _openExportSheet(
                       colors: colors,
-                      digestText: digestText,
-                      monthTitle: '$monthName $thaiYear',
+                      moto: moto,
+                      forecast: forecast,
+                      forceScope: ReportExportScope.month,
                     ),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -2160,7 +2084,7 @@ class _ReportScreenState extends State<ReportScreen> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            'สรุปปลายเดือน',
+                            'ส่งออกสรุป',
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.bold,
@@ -2288,11 +2212,15 @@ class _ReportScreenState extends State<ReportScreen> {
                     children: [
                       if (itemBreakdown.isNotEmpty)
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              Icons.workspace_premium_rounded,
-                              size: 15,
-                              color: colors.primary,
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.workspace_premium_rounded,
+                                size: 15,
+                                color: colors.primary,
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -2303,8 +2231,6 @@ class _ReportScreenState extends State<ReportScreen> {
                                   fontWeight: FontWeight.w600,
                                   color: colors.textPrimary,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -2312,11 +2238,15 @@ class _ReportScreenState extends State<ReportScreen> {
                       if (fuelLiters > 0) ...[
                         if (itemBreakdown.isNotEmpty) const SizedBox(height: 4),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.local_gas_station_rounded,
-                              size: 15,
-                              color: kFuelAccentColor,
+                            const Padding(
+                              padding: EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.local_gas_station_rounded,
+                                size: 15,
+                                color: kFuelAccentColor,
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -2327,8 +2257,6 @@ class _ReportScreenState extends State<ReportScreen> {
                                   fontWeight: FontWeight.w600,
                                   color: kFuelAccentColor,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -2338,11 +2266,15 @@ class _ReportScreenState extends State<ReportScreen> {
                         if (itemBreakdown.isNotEmpty || fuelLiters > 0)
                           const SizedBox(height: 4),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              Icons.route_rounded,
-                              size: 15,
-                              color: colors.textSecondary,
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.route_rounded,
+                                size: 15,
+                                color: colors.textSecondary,
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -2352,8 +2284,6 @@ class _ReportScreenState extends State<ReportScreen> {
                                   fontSize: 11.5,
                                   color: colors.textSecondary,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -2450,6 +2380,106 @@ class _ReportScreenState extends State<ReportScreen> {
   ) {
     final topSlice = slices.first;
 
+    Widget buildDonutRing() {
+      return SizedBox(
+        width: 126,
+        height: 126,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CustomPaint(
+              size: const Size(126, 126),
+              painter: _DonutChartPainter(slices: slices),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'อันดับ 1',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${topSlice.percent.toStringAsFixed(0)}%',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: topSlice.color,
+                      ),
+                    ),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      topSlice.label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget buildLegendColumn() {
+      return Column(
+        children: slices.map((s) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: s.color,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    '${s.label} (${s.count})',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '฿${NumberFormat('#,##0').format(s.cost)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -2476,8 +2506,6 @@ class _ReportScreenState extends State<ReportScreen> {
                     fontWeight: FontWeight.bold,
                     color: colors.textPrimary,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
@@ -2489,106 +2517,26 @@ class _ReportScreenState extends State<ReportScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // วงแหวน Donut Chart
-              SizedBox(
-                width: 126,
-                height: 126,
-                child: Stack(
-                  alignment: Alignment.center,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 310) {
+                return Column(
                   children: [
-                    CustomPaint(
-                      size: const Size(126, 126),
-                      painter: _DonutChartPainter(slices: slices),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'อันดับ 1',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${topSlice.percent.toStringAsFixed(0)}%',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
-                                color: topSlice.color,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            topSlice.label,
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                              color: colors.textPrimary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
+                    Center(child: buildDonutRing()),
+                    const SizedBox(height: 14),
+                    buildLegendColumn(),
                   ],
-                ),
-              ),
-              const SizedBox(width: 16),
-
-              // คำอธิบายสีแต่ละหมวด (Legend)
-              Expanded(
-                child: Column(
-                  children: slices.map((s) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: s.color,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              '${s.label} (${s.count})',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '฿${NumberFormat('#,##0').format(s.cost)}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  buildDonutRing(),
+                  const SizedBox(width: 16),
+                  Expanded(child: buildLegendColumn()),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -2626,8 +2574,6 @@ class _ReportScreenState extends State<ReportScreen> {
                     fontWeight: FontWeight.bold,
                     color: colors.textPrimary,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
@@ -2696,6 +2642,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
                           width: 20,
@@ -2723,8 +2670,6 @@ class _ReportScreenState extends State<ReportScreen> {
                               fontWeight: FontWeight.w600,
                               color: colors.textPrimary,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -2931,15 +2876,19 @@ class _ReportScreenState extends State<ReportScreen> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      up.isService
-                          ? Icons.build_circle_outlined
-                          : Icons.description_outlined,
-                      size: 18,
-                      color: up.isService
-                          ? colors.serviceBadge
-                          : colors.docBadge,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        up.isService
+                            ? Icons.build_circle_outlined
+                            : Icons.description_outlined,
+                        size: 18,
+                        color: up.isService
+                            ? colors.serviceBadge
+                            : colors.docBadge,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -2953,8 +2902,6 @@ class _ReportScreenState extends State<ReportScreen> {
                               fontWeight: FontWeight.w600,
                               color: colors.textPrimary,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                           Text(
                             up.dueLabel,
@@ -2967,6 +2914,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       up.estimatedCost > 0
                           ? '${up.isExactUserPrice ? '' : '~'}฿${NumberFormat('#,##0').format(up.estimatedCost)}'
@@ -3020,31 +2968,43 @@ class _ReportScreenState extends State<ReportScreen> {
               });
             },
           ),
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: _showMonthYearPickerDialog,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.calendar_month_rounded,
-                    size: 16,
-                    color: colors.primary,
+          Flexible(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: _showMonthYearPickerDialog,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_month_rounded,
+                        size: 16,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '$monthName $thaiYear',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: colors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_drop_down,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$monthName $thaiYear',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: colors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.arrow_drop_down, size: 18, color: colors.primary),
-                ],
+                ),
               ),
             ),
           ),
@@ -3192,8 +3152,6 @@ class _ReportScreenState extends State<ReportScreen> {
                 child: Text(
                   'ปีที่แสดงแนวโน้ม 12 เดือน',
                   style: TextStyle(fontSize: 13, color: colors.textSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
@@ -3568,21 +3526,31 @@ class _ReportScreenState extends State<ReportScreen> {
                                             SizedBox(
                                               height: labelHeight,
                                               child: Center(
-                                                child: Text(
-                                                  _thaiMonthsShort[monthNum],
-                                                  style: TextStyle(
-                                                    fontSize: 9,
-                                                    fontWeight:
-                                                        isSelected || cost > 0
-                                                        ? FontWeight.bold
-                                                        : FontWeight.normal,
-                                                    color: isSelected
-                                                        ? colors.primary
-                                                        : (cost > 0
-                                                              ? colors
-                                                                    .textPrimary
-                                                              : colors
-                                                                    .textSecondary),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 1,
+                                                      ),
+                                                  child: FittedBox(
+                                                    fit: BoxFit.scaleDown,
+                                                    child: Text(
+                                                      _thaiMonthsShort[monthNum],
+                                                      style: TextStyle(
+                                                        fontSize: 9,
+                                                        fontWeight:
+                                                            isSelected ||
+                                                                cost > 0
+                                                            ? FontWeight.bold
+                                                            : FontWeight.normal,
+                                                        color: isSelected
+                                                            ? colors.primary
+                                                            : (cost > 0
+                                                                  ? colors
+                                                                        .textPrimary
+                                                                  : colors
+                                                                        .textSecondary),
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
                                               ),
@@ -3624,40 +3592,35 @@ class _ReportScreenState extends State<ReportScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'วิเคราะห์เดือนที่เลือกเทียบเกณฑ์',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.bold,
-                        color: colors.textPrimary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  Text(
+                    'วิเคราะห์เดือนที่เลือกเทียบเกณฑ์',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: colors.textPrimary,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: deltaBadgeColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        deltaBadgeText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: deltaBadgeColor,
-                        ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: deltaBadgeColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      deltaBadgeText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: deltaBadgeColor,
                       ),
                     ),
                   ),
@@ -3757,11 +3720,15 @@ class _ReportScreenState extends State<ReportScreen> {
                     ),
                   ),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.trending_up_rounded,
-                        size: 16,
-                        color: Color(0xFFD97706),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.trending_up_rounded,
+                          size: 16,
+                          color: Color(0xFFD97706),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -3772,8 +3739,6 @@ class _ReportScreenState extends State<ReportScreen> {
                             fontWeight: FontWeight.w600,
                             color: colors.textPrimary,
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
@@ -3844,8 +3809,6 @@ class _ReportScreenState extends State<ReportScreen> {
                                 fontSize: 11,
                                 color: colors.textSecondary,
                               ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
@@ -4090,40 +4053,35 @@ class _ReportScreenState extends State<ReportScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'ภาพรวมปี $thaiA เทียบปี $thaiB',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.bold,
-                        color: colors.textPrimary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  Text(
+                    'ภาพรวมปี $thaiA เทียบปี $thaiB',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: colors.textPrimary,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: diffBadgeColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        diffBadgeText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: diffBadgeColor,
-                        ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: diffBadgeColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      diffBadgeText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: diffBadgeColor,
                       ),
                     ),
                   ),
@@ -4438,11 +4396,13 @@ class _ReportScreenState extends State<ReportScreen> {
               Icon(icon, size: 14, color: colors.textSecondary),
               const SizedBox(width: 4),
               Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 11, color: colors.textSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    title,
+                    style: TextStyle(fontSize: 11, color: colors.textSecondary),
+                  ),
                 ),
               ),
             ],
@@ -4550,8 +4510,8 @@ class _ReportScreenState extends State<ReportScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        SizedBox(
-          width: 66,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 68),
           child: Text(
             amountText,
             textAlign: TextAlign.right,
@@ -4560,8 +4520,6 @@ class _ReportScreenState extends State<ReportScreen> {
               fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
               color: textColor,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],

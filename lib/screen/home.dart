@@ -25,6 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _notifications = [];
   bool _isLoading = true;
   String? _lastMotoId;
+  int _lastDataVersion = -1;
   bool _initialized = false;
   int _fetchSeq = 0;
   int _selectedFilter = 0; // 0: ทั้งหมด, 1: เอกสาร, 2: บริการ
@@ -32,23 +33,36 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // รันการตรวจสอบและตั้งเวลาแจ้งเตือนทั้งในเครื่องและเข้า LINE
-    NotificationService().fetchAndScheduleNotifications();
+    // หน่วงการตั้งเวลาแจ้งเตือนพื้นหลังเล็กน้อยเพื่อให้เรนเดอร์หน้าแรกลื่นไหลทันทีโดยไม่แย่งแบนด์วิดท์
+    Future.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted) {
+        NotificationService().fetchAndScheduleNotifications();
+      }
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
-        ?.toString();
+    final provider = context.watch<MotoProvider>();
+    final motoId = provider.selectedMoto?['id']?.toString();
+    final dataVer = provider.dataVersion;
+
     if (!_initialized || motoId != _lastMotoId) {
       _initialized = true;
       _lastMotoId = motoId;
+      _lastDataVersion = dataVer;
       _fetchNotifications(targetMotoId: motoId);
+    } else if (dataVer != _lastDataVersion) {
+      _lastDataVersion = dataVer;
+      _fetchNotifications(targetMotoId: motoId, silent: true);
     }
   }
 
-  Future<void> _fetchNotifications({String? targetMotoId}) async {
+  Future<void> _fetchNotifications({
+    String? targetMotoId,
+    bool silent = false,
+  }) async {
     final int seq = ++_fetchSeq;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
@@ -56,7 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    if (mounted) {
+    if (mounted && !silent) {
       setState(() {
         _isLoading = true;
         _notifications = [];
@@ -592,169 +606,210 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          // Motorcycle Avatar
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  colors.primary,
-                  colors.primary.withValues(alpha: 0.8),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(
-              Icons.two_wheeler_rounded,
-              color: Colors.white,
-              size: 26,
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // Info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$brand $model${variant.isNotEmpty ? ' • $variant' : ''}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1E232A),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    // Plate
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.grey[50],
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.black87, width: 1),
-                      ),
-                      child: Text(
-                        plate,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 11,
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ),
-                    // Mileage (แตะเพื่ออัปเดตเลขไมล์ด่วน)
-                    Tooltip(
-                      message: 'แตะเพื่ออัปเดตเลขไมล์ปัจจุบัน',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(6),
-                        onTap: () => _showQuickUpdateMileageDialog(moto),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: colors.primary.withValues(alpha: 0.25),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.speed_rounded,
-                                size: 12,
-                                color: colors.primary,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${NumberFormat('#,###').format(distance)} กม.',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.primary,
-                                ),
-                              ),
-                              const SizedBox(width: 3),
-                              Icon(
-                                Icons.edit_rounded,
-                                size: 11,
-                                color: colors.primary,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (psi != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.blueGrey.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'ลมยาง ${psi.front}/${psi.rearSolo} PSI',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.blueGrey[700],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(width: 8),
-
-          // Health Status Pill
-          Container(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final bool isCompact = constraints.maxWidth < 340;
+          final Widget statusPill = Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
               color: statusBg,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: statusColor.withValues(alpha: 0.25)),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(statusIcon, size: 18, color: statusColor),
-                const SizedBox(height: 2),
-                Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: statusColor,
+            child: isCompact
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(statusIcon, size: 15, color: statusColor),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          statusText,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(statusIcon, size: 18, color: statusColor),
+                      const SizedBox(height: 2),
+                      Text(
+                        statusText,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
+          );
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Motorcycle Avatar
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          colors.primary,
+                          colors.primary.withValues(alpha: 0.8),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.two_wheeler_rounded,
+                      color: Colors.white,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+
+                  // Info
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '$brand $model${variant.isNotEmpty ? ' • $variant' : ''}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E232A),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            // Plate
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.grey[50],
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: Colors.black87,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Text(
+                                plate,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                            ),
+                            // Mileage (แตะเพื่ออัปเดตเลขไมล์ด่วน)
+                            Tooltip(
+                              message: 'แตะเพื่ออัปเดตเลขไมล์ปัจจุบัน',
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => _showQuickUpdateMileageDialog(moto),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.primary.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: colors.primary.withValues(
+                                        alpha: 0.25,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.speed_rounded,
+                                        size: 12,
+                                        color: colors.primary,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        '${NumberFormat('#,###').format(distance)} กม.',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.primary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Icon(
+                                        Icons.edit_rounded,
+                                        size: 11,
+                                        color: colors.primary,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (psi != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.blueGrey.withValues(
+                                    alpha: 0.08,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'ลมยาง ${psi.front}/${psi.rearSolo} PSI',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.blueGrey[700],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (!isCompact) ...[
+                    const SizedBox(width: 8),
+                    statusPill,
+                  ],
+                ],
+              ),
+              if (isCompact) ...[
+                const SizedBox(height: 10),
+                statusPill,
               ],
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -808,13 +863,20 @@ class _HomeScreenState extends State<HomeScreen> {
                         : [],
                   ),
                   child: Center(
-                    child: Text(
-                      '${f['title']} (${f['count']})',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                        color: isSelected ? Colors.white : Colors.grey[700],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${f['title']} (${f['count']})',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: isSelected ? Colors.white : Colors.grey[700],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -1155,6 +1217,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             // แถวที่ 1: ชื่อรายการ + ป้ายหมวดหมู่
                             Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
                                   child: Text(
@@ -1164,8 +1227,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                       fontWeight: FontWeight.w700,
                                       color: Color(0xFF1E293B),
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                                 const SizedBox(width: 6),
@@ -1209,8 +1270,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             const SizedBox(height: 6),
 
-                            // แถวที่ 2: ป้ายสถานะ + วันที่ / ระยะทาง
-                            Row(
+                            // แถวที่ 2: ป้ายสถานะ + วันที่ / ระยะทาง (แสดงครบทุกตัวอักษร)
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 // Badge สถานะ
                                 Container(
@@ -1235,25 +1299,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
 
-                                // วันครบกำหนด และ/หรือ ระยะทาง (อย่างใดอย่างหนึ่งถึงก่อน)
-                                Expanded(
-                                  child: Text(
-                                    expiry != null && nextKm != null
-                                        ? '${_formatThaiDate(expiry)} • ${NumberFormat('#,###').format(nextKm)} กม.'
-                                        : (expiry != null
-                                              ? 'ครบกำหนด: ${_formatThaiDate(expiry)}'
-                                              : (nextKm != null
-                                                    ? 'ระยะ: ${NumberFormat('#,###').format(nextKm)} กม.'
-                                                    : 'ไม่มีกำหนด')),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey[600],
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                // วันครบกำหนด และ/หรือ ระยะทาง
+                                Text(
+                                  expiry != null && nextKm != null
+                                      ? '${_formatThaiDate(expiry)} • ${NumberFormat('#,###').format(nextKm)} กม.'
+                                      : (expiry != null
+                                            ? 'ครบกำหนด: ${_formatThaiDate(expiry)}'
+                                            : (nextKm != null
+                                                  ? 'ระยะ: ${NumberFormat('#,###').format(nextKm)} กม.'
+                                                  : 'ไม่มีกำหนด')),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[600],
+                                    fontWeight: FontWeight.w500,
                                   ),
                                 ),
                               ],

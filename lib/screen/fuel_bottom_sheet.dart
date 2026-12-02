@@ -341,7 +341,9 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
             motoId: motoId,
           );
         }
-        NotificationService().fetchAndScheduleNotifications();
+        NotificationService().fetchAndScheduleNotifications(force: true);
+      } else if (mounted) {
+        context.read<MotoProvider>().notifyDataChanged();
       }
 
       if (!mounted) return;
@@ -351,7 +353,7 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
       });
       _doneController.forward();
 
-      await Future.delayed(const Duration(milliseconds: 900));
+      await Future.delayed(const Duration(milliseconds: 650));
       if (!mounted) return;
       widget.onSaved();
       Navigator.pop(context);
@@ -509,8 +511,6 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                     fontSize: 12,
                                     color: colors.textSecondary,
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ),
@@ -523,22 +523,21 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       ),
                       const SizedBox(height: 14),
 
-                      // 0. แถบเลือกสถานีบริการน้ำมัน + สถานะดึงราคา Real-time
-                      Row(
+                      // 0. แถบเลือกสถานีบริการน้ำมัน + สถานะดึงราคา Real-time (แสดงครบไม่ตัดคำ)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Text(
-                              'สถานีบริการ (ราคาวันนี้)',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.bold,
-                                color: colors.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          Text(
+                            'สถานีบริการ (ราคาวันนี้)',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: colors.textPrimary,
                             ),
                           ),
-                          const SizedBox(width: 6),
                           if (_isLoadingOilPrices)
                             Row(
                               mainAxisSize: MainAxisSize.min,
@@ -562,53 +561,49 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                               ],
                             )
                           else if (_oilSnapshot != null)
-                            Flexible(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () =>
-                                    _initRealtimeFuelPrices(forceRefresh: true),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 2,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () =>
+                                  _initRealtimeFuelPrices(forceRefresh: true),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _oilSnapshot!.isFromCache
+                                          ? Icons.history_rounded
+                                          : Icons.bolt_rounded,
+                                      size: 13,
+                                      color: _oilSnapshot!.isFromCache
+                                          ? colors.textSecondary
+                                          : const Color(0xFF16A34A),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Flexible(
+                                      child: Text(
                                         _oilSnapshot!.isFromCache
-                                            ? Icons.history_rounded
-                                            : Icons.bolt_rounded,
-                                        size: 13,
-                                        color: _oilSnapshot!.isFromCache
-                                            ? colors.textSecondary
-                                            : const Color(0xFF16A34A),
-                                      ),
-                                      const SizedBox(width: 2),
-                                      Flexible(
-                                        child: Text(
-                                          _oilSnapshot!.isFromCache
-                                              ? 'ราคาแคชล่าสุด'
-                                              : 'อัปเดต ${_oilSnapshot!.dateLabel}',
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: _oilSnapshot!.isFromCache
-                                                ? colors.textSecondary
-                                                : const Color(0xFF16A34A),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                            ? 'ราคาแคชล่าสุด'
+                                            : 'อัปเดต ${_oilSnapshot!.dateLabel}',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: _oilSnapshot!.isFromCache
+                                              ? colors.textSecondary
+                                              : const Color(0xFF16A34A),
                                         ),
                                       ),
-                                      const SizedBox(width: 3),
-                                      Icon(
-                                        Icons.refresh_rounded,
-                                        size: 13,
-                                        color: colors.textSecondary,
-                                      ),
-                                    ],
-                                  ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Icon(
+                                      Icons.refresh_rounded,
+                                      size: 13,
+                                      color: colors.textSecondary,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -823,21 +818,20 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       const SizedBox(height: 14),
 
                       // 2. ยอดเงินที่เติม + ปุ่มลัดยอดฮิต
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Text(
-                              'จำนวนเงินที่เติม (บาท) *',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                                color: colors.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          Text(
+                            'จำนวนเงินที่เติม (บาท) *',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: colors.textPrimary,
                             ),
                           ),
-                          const SizedBox(width: 6),
                           InkWell(
                             borderRadius: BorderRadius.circular(8),
                             onTap: () =>
@@ -953,35 +947,29 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       const SizedBox(height: 12),
 
                       // 3. เลขไมล์หน้าปัดปัจจุบัน
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Text(
-                              'เลขไมล์หน้าปัดปัจจุบัน (กม.) *',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                                color: colors.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          Text(
+                            'เลขไมล์หน้าปัดปัจจุบัน (กม.) *',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: colors.textPrimary,
                             ),
                           ),
-                          if (deltaKm != null) ...[
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                '+${NumberFormat('#,###').format(deltaKm)} กม.',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF16A34A),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                          if (deltaKm != null)
+                            Text(
+                              '+${NumberFormat('#,###').format(deltaKm)} กม.',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF16A34A),
                               ),
                             ),
-                          ],
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -1104,9 +1092,9 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       const SizedBox(height: 12),
 
                       // 5. วันที่เติม & หมายเหตุสั้นๆ
-                      Row(
-                        children: [
-                          InkWell(
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final Widget dateTile = InkWell(
                             borderRadius: BorderRadius.circular(10),
                             onTap: _pickDate,
                             child: Container(
@@ -1139,19 +1127,34 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                 ],
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _noteCtrl,
-                              decoration: _inputDeco(
-                                hint: 'หมายเหตุเพิ่มเติม (ถ้ามี)',
-                                prefixIcon: Icons.notes_rounded,
-                                colors: colors,
-                              ),
+                          );
+                          final Widget noteField = TextFormField(
+                            controller: _noteCtrl,
+                            decoration: _inputDeco(
+                              hint: 'หมายเหตุเพิ่มเติม (ถ้ามี)',
+                              prefixIcon: Icons.notes_rounded,
+                              colors: colors,
                             ),
-                          ),
-                        ],
+                          );
+
+                          if (constraints.maxWidth < 310) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                dateTile,
+                                const SizedBox(height: 10),
+                                noteField,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              dateTile,
+                              const SizedBox(width: 10),
+                              Expanded(child: noteField),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 18),
 
@@ -1163,7 +1166,10 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: colors.primary,
                             foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 14,
+                              horizontal: 12,
+                            ),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
@@ -1181,13 +1187,16 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                   Icons.local_gas_station_rounded,
                                   size: 20,
                                 ),
-                          label: Text(
-                            _isSaving
-                                ? 'กำลังบันทึก...'
-                                : 'บันทึกเติมน้ำมันและอัปเดตไมล์',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _isSaving
+                                  ? 'กำลังบันทึก...'
+                                  : 'บันทึกเติมน้ำมันและอัปเดตไมล์',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),

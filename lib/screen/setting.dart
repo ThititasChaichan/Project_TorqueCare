@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:moto/screen/home.dart';
 import 'package:moto/screen/manageAccounts.dart';
 import 'package:moto/screen/BaseLayout.dart';
@@ -208,64 +207,53 @@ class _SettingScreenState extends State<SettingScreen> {
   }
 }
 
-/// ✅ AppBar Responsive
+/// ✅ AppBar Responsive (ใช้แถวหัวข้อร่วมกับ BaseLayout เพื่อให้ตำแหน่งปุ่มเมนูและโลโก้ตรงกันเป๊ะ 100%)
 PreferredSizeWidget buildCustomAppBarforthispage({
   required BuildContext context,
   required String title,
 }) {
-  final screenWidth = MediaQuery.of(context).size.width;
   final screenHeight = MediaQuery.of(context).size.height;
   final colors = context.watch<ThemeProvider>().colors;
+  final double headerRowHeight = (screenHeight * 0.072).clamp(52.0, 64.0);
+  final double barHeight = 4.0 + headerRowHeight + 8.0;
 
   return PreferredSize(
-    preferredSize: Size.fromHeight(screenHeight * 0.10),
+    preferredSize: Size.fromHeight(barHeight),
     child: AppBar(
       automaticallyImplyLeading: false,
       backgroundColor: colors.appBarBg,
+      scrolledUnderElevation: 0,
       titleSpacing: 0,
       flexibleSpace: SafeArea(
+        bottom: false,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                SizedBox(width: screenWidth * 0.02),
-                IconButton(
-                  icon: Icon(
-                    Icons.menu,
-                    size: screenWidth * 0.08,
-                    color: Colors.black,
-                  ),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      PageRouteBuilder(
-                        pageBuilder: (context, animation, secondaryanimation) =>
-                            BaseLayout(body: HomeScreen(), activeIndex: 0),
-                        transitionsBuilder:
-                            (context, animation, secondaryanimation, child) {
-                              return FadeTransition(
-                                opacity: animation,
-                                child: child,
-                              );
-                            },
-                      ),
-                    );
-                  },
-                ),
-                SvgPicture.asset(
-                  'assets/SVG_logo.svg',
-                  height: screenHeight * 0.08,
-                ),
-                SizedBox(width: screenWidth * 0.03),
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: colors.appBarText,
-                    fontSize: screenWidth * 0.06,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
+            const SizedBox(height: 4),
+            buildSharedAppBarTopRow(
+              context: context,
+              title: title,
+              colors: colors,
+              onMenuPressed: () {
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context);
+                } else {
+                  Navigator.pushReplacement(
+                    context,
+                    PageRouteBuilder(
+                      pageBuilder: (context, animation, secondaryanimation) =>
+                          BaseLayout(body: HomeScreen(), activeIndex: 0),
+                      transitionsBuilder:
+                          (context, animation, secondaryanimation, child) {
+                            return FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            );
+                          },
+                    ),
+                  );
+                }
+              },
             ),
           ],
         ),
@@ -341,10 +329,10 @@ class ProfileSection extends StatelessWidget {
                     Text(
                       email,
                       style: TextStyle(
-                        fontSize: screenWidth * 0.04,
+                        fontSize: (screenWidth * 0.038).clamp(13.0, 16.0),
                         color: Colors.grey,
                       ),
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                     ),
                     SizedBox(height: screenWidth * 0.02),
                     ElevatedButton.icon(

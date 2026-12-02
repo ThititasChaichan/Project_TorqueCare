@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_theme.dart';
 
-/// ✅ ExpandableFab: ปุ่มลอยสำหรับเลือกสร้างการแจ้งเตือนเอกสาร/งานบริการ
+/// ✅ ExpandableFab: คงดีไซน์ เบลอพื้นหลัง และแอนิเมชันต้นฉบับ 100% พร้อมแยก RepaintBoundary ให้ลื่นไหล
 class ExpandableFab extends StatefulWidget {
   final List<Map<String, dynamic>> menuItems;
   final void Function(int index) onItemSelected;
@@ -38,6 +38,10 @@ class _ExpandableFabState extends State<ExpandableFab>
       end: 1,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
 
+    _initItemAnimations();
+  }
+
+  void _initItemAnimations() {
     _animations = List.generate(widget.menuItems.length, (index) {
       final start = 0.1 * index;
       final end = (start + 0.6).clamp(0.0, 1.0);
@@ -51,6 +55,14 @@ class _ExpandableFabState extends State<ExpandableFab>
         ),
       );
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ExpandableFab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.menuItems.length != widget.menuItems.length) {
+      _initItemAnimations();
+    }
   }
 
   void _toggleMenu() {
@@ -136,11 +148,13 @@ class _ExpandableFabState extends State<ExpandableFab>
     return Stack(
       children: [
         if (_isMenuOpen)
-          GestureDetector(
-            onTap: _toggleMenu,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-              child: Container(color: Colors.black.withValues(alpha: 0.3)),
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _toggleMenu,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Container(color: Colors.black.withValues(alpha: 0.3)),
+              ),
             ),
           ),
 
@@ -148,42 +162,46 @@ class _ExpandableFabState extends State<ExpandableFab>
           Positioned(
             right: 16,
             bottom: 100,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: List.generate(widget.menuItems.length, (index) {
-                final item = widget.menuItems[index];
-                return _buildMenuItem(
-                  item["icon"],
-                  item["text"],
-                  index,
-                  colors,
-                  customColor: item["color"] as Color?,
-                );
-              }),
+            child: RepaintBoundary(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(widget.menuItems.length, (index) {
+                  final item = widget.menuItems[index];
+                  return _buildMenuItem(
+                    item["icon"] as IconData,
+                    item["text"] as String,
+                    index,
+                    colors,
+                    customColor: item["color"] as Color?,
+                  );
+                }),
+              ),
             ),
           ),
 
         Positioned(
           right: 16,
           bottom: 40,
-          child: AnimatedBuilder(
-            animation: _fabAnimation,
-            builder: (_, child) {
-              return Transform.rotate(
-                angle: _fabAnimation.value * (15.708 / 4),
-                child: child,
-              );
-            },
-            child: FloatingActionButton(
-              onPressed: _toggleMenu,
-              backgroundColor: colors.primary,
-              foregroundColor: Colors.white,
-              elevation: 4,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _fabAnimation,
+              builder: (_, child) {
+                return Transform.rotate(
+                  angle: _fabAnimation.value * (15.708 / 4),
+                  child: child,
+                );
+              },
+              child: FloatingActionButton(
+                onPressed: _toggleMenu,
+                backgroundColor: colors.primary,
+                foregroundColor: Colors.white,
+                elevation: 4,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(Icons.add, size: 28),
               ),
-              child: const Icon(Icons.add, size: 28),
             ),
           ),
         ),

@@ -635,6 +635,11 @@ class _TickBottomSheetState extends State<TickBottomSheet>
         }
       }
 
+      if (mounted) {
+        context.read<MotoProvider>().notifyDataChanged();
+      }
+      NotificationService().fetchAndScheduleNotifications(force: true);
+
       // 4. แสดง Animation Done
       setState(() {
         _isSaving = false;
@@ -642,8 +647,8 @@ class _TickBottomSheetState extends State<TickBottomSheet>
       });
       await _doneController.forward();
 
-      // 5. รอแล้วปิด Sheet พร้อมเรียก callback
-      await Future.delayed(const Duration(milliseconds: 1600));
+      // 5. ปิด Sheet อย่างรวดเร็วไม่หน่วงมือ พร้อมเรียก callback
+      await Future.delayed(const Duration(milliseconds: 650));
       if (mounted) {
         Navigator.pop(context);
         widget.onSaved();
@@ -882,16 +887,17 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                             size: 24,
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            _isFromNotification
-                                ? 'บันทึกการดำเนินการ'
-                                : 'เพิ่มประวัติทำรายการ',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Text(
+                              _isFromNotification
+                                  ? 'บันทึกการดำเนินการ'
+                                  : 'เพิ่มประวัติทำรายการ',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
-                          const Spacer(),
                           IconButton(
                             icon: const Icon(Icons.close_rounded),
                             onPressed: () => Navigator.pop(context),
@@ -923,7 +929,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                         fontSize: 15,
                                         color: categoryColor,
                                       ),
-                                      overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -1083,6 +1088,7 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                     'tick_type_${_category}_${dropdownChoices.length}_$safeSelectedType',
                                   ),
                                   isExpanded: true,
+                                  itemHeight: null,
                                   initialValue: safeSelectedType,
                                   decoration: _inputDeco('เลือกประเภท'),
                                   items: dropdownChoices.map((t) {
@@ -1090,15 +1096,19 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                         t == _kCustomServiceSentinel;
                                     return DropdownMenuItem(
                                       value: t,
-                                      child: Text(
-                                        t,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: isCustom
-                                            ? const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.teal,
-                                              )
-                                            : null,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 4,
+                                        ),
+                                        child: Text(
+                                          t,
+                                          style: isCustom
+                                              ? const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.teal,
+                                                )
+                                              : null,
+                                        ),
                                       ),
                                     );
                                   }).toList(),
@@ -1232,10 +1242,12 @@ class _TickBottomSheetState extends State<TickBottomSheet>
 
                               // ===== เอกสาร: วันหมดอายุรอบถัดไป =====
                               if (_isDoc) ...[
-                                Row(
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     _buildLabel('วันหมดอายุรอบถัดไป'),
-                                    const SizedBox(width: 4),
                                     if (_isFromNotification)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
