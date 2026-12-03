@@ -68,7 +68,6 @@ flutter:
     - assets/moto_logo/yamaha.svg
     - assets/moto_logo/suzuki.svg
     - assets/moto_logo/honda.svg
-    - .env
 
     # - images/a_dot_ham.jpeg
 
