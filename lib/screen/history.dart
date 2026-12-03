@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+/*import 'package:material_ui/material_ui.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
@@ -29,7 +29,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool _isMonthlyView = true;
 
   // เดือนที่เลือกสำหรับโหมดรายเดือน (ปี ค.ศ., เดือน 1-12)
-  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime _selectedMonth = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    1,
+  );
 
   // กรองหมวดหมู่: 0 = ทั้งหมด, 1 = เอกสาร, 2 = บริการ, 3 = เชื้อเพลิง
   int _selectedCategoryFilter = 0;
@@ -50,13 +54,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
   ];
 
   static const List<String> _thaiMonthsShort = [
-    '', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
-    'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+    '',
+    'ม.ค.',
+    'ก.พ.',
+    'มี.ค.',
+    'เม.ย.',
+    'พ.ค.',
+    'มิ.ย.',
+    'ก.ค.',
+    'ส.ค.',
+    'ก.ย.',
+    'ต.ค.',
+    'พ.ย.',
+    'ธ.ค.',
   ];
 
   static const List<String> _thaiMonthsFull = [
-    '', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+    '',
+    'มกราคม',
+    'กุมภาพันธ์',
+    'มีนาคม',
+    'เมษายน',
+    'พฤษภาคม',
+    'มิถุนายน',
+    'กรกฎาคม',
+    'สิงหาคม',
+    'กันยายน',
+    'ตุลาคม',
+    'พฤศจิกายน',
+    'ธันวาคม',
   ];
 
   @override
@@ -69,7 +95,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final motoId = context.watch<MotoProvider>().selectedMoto?['id']
+    final motoId = context
+        .watch<MotoProvider>()
+        .selectedMoto?['id']
         ?.toString();
     if (!_initialized || motoId != _lastMotoId) {
       _initialized = true;
@@ -165,7 +193,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
           if (tempList.isNotEmpty) {
             final latestDate = _extractTimestamp(tempList.first);
             if (latestDate != null) {
-              final latestMonth = DateTime(latestDate.year, latestDate.month, 1);
+              final latestMonth = DateTime(
+                latestDate.year,
+                latestDate.month,
+                1,
+              );
               // ถ้าเดือนที่เลือกอยู่ปัจจุบันไม่มีข้อมูลเลยในรายการ ให้ใช้เดือนล่าสุด
               final hasCurrentSelected = tempList.any((item) {
                 final d = _extractTimestamp(item);
@@ -269,7 +301,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
             child: const Text('ลบ'),
           ),
@@ -328,7 +362,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             final thaiYear = pickerYear + 543;
 
             return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
               titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
               contentPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               title: Row(
@@ -350,7 +386,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   // แถบเปลี่ยนปี
                   Container(
                     margin: const EdgeInsets.symmetric(vertical: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: colors.primary.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(12),
@@ -390,12 +429,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     children: List.generate(12, (index) {
                       final monthNum = index + 1;
                       final isSelected =
-                          pickerMonth == monthNum && pickerYear == _selectedMonth.year;
+                          pickerMonth == monthNum &&
+                          pickerYear == _selectedMonth.year;
 
                       // ตรวจสอบว่าเดือนนี้มีรายการข้อมูลอยู่จริงหรือไม่
                       final hasData = _historyList.any((item) {
                         final d = _extractTimestamp(item);
-                        return d != null && d.year == pickerYear && d.month == monthNum;
+                        return d != null &&
+                            d.year == pickerYear &&
+                            d.month == monthNum;
                       });
 
                       return InkWell(
@@ -411,15 +453,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             color: isSelected
                                 ? colors.primary
                                 : (hasData
-                                    ? colors.primary.withValues(alpha: 0.12)
-                                    : Colors.grey[100]),
+                                      ? colors.primary.withValues(alpha: 0.12)
+                                      : Colors.grey[100]),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                               color: isSelected
                                   ? colors.primary
                                   : (hasData
-                                      ? colors.primary.withValues(alpha: 0.3)
-                                      : Colors.transparent),
+                                        ? colors.primary.withValues(alpha: 0.3)
+                                        : Colors.transparent),
                               width: 1,
                             ),
                           ),
@@ -430,13 +472,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 _thaiMonthsShort[monthNum],
                                 style: TextStyle(
                                   fontSize: 13,
-                                  fontWeight:
-                                      isSelected ? FontWeight.bold : FontWeight.w500,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
                                   color: isSelected
                                       ? Colors.white
                                       : (hasData
-                                          ? colors.primary
-                                          : Colors.grey[700]),
+                                            ? colors.primary
+                                            : Colors.grey[700]),
                                 ),
                               ),
                               if (hasData) ...[
@@ -445,7 +488,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   width: 4,
                                   height: 4,
                                   decoration: BoxDecoration(
-                                    color: isSelected ? Colors.white : colors.primary,
+                                    color: isSelected
+                                        ? Colors.white
+                                        : colors.primary,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
@@ -475,7 +520,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void _previousMonth() {
     setState(() {
       _selectedMonth = DateTime(
-        _selectedMonth.month == 1 ? _selectedMonth.year - 1 : _selectedMonth.year,
+        _selectedMonth.month == 1
+            ? _selectedMonth.year - 1
+            : _selectedMonth.year,
         _selectedMonth.month == 1 ? 12 : _selectedMonth.month - 1,
         1,
       );
@@ -486,7 +533,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void _nextMonth() {
     setState(() {
       _selectedMonth = DateTime(
-        _selectedMonth.month == 12 ? _selectedMonth.year + 1 : _selectedMonth.year,
+        _selectedMonth.month == 12
+            ? _selectedMonth.year + 1
+            : _selectedMonth.year,
         _selectedMonth.month == 12 ? 1 : _selectedMonth.month + 1,
         1,
       );
@@ -573,8 +622,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         ),
                         const SizedBox(height: 2),
                         Container(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: categoryColor.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
@@ -622,7 +673,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 value: cost > 0
                     ? '฿ ${NumberFormat('#,##0.00').format(cost)}'
                     : 'ฟรี (ไม่มีค่าใช้จ่าย)',
-                valueColor: cost > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
+                valueColor: cost > 0
+                    ? const Color(0xFFD97706)
+                    : const Color(0xFF16A34A),
               ),
 
               if (isFuel && (litersVal != null || pplVal != null)) ...[
@@ -631,7 +684,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   icon: Icons.water_drop_outlined,
                   label: 'ปริมาณเชื้อเพลิง',
                   value: [
-                    if (litersVal != null) '${litersVal.toStringAsFixed(2)} ลิตร',
+                    if (litersVal != null)
+                      '${litersVal.toStringAsFixed(2)} ลิตร',
                     if (pplVal != null) '฿${pplVal.toStringAsFixed(2)}/ลิตร',
                     if (deltaKmVal != null &&
                         litersVal != null &&
@@ -672,10 +726,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Navigator.pop(ctx);
                     _deleteHistoryItem(item);
                   },
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.red),
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: Colors.red,
+                  ),
                   label: const Text(
                     'ลบรายการนี้ออกจากประวัติ',
-                    style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: Colors.red,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFFFECACA)),
@@ -811,11 +871,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         _buildViewModeSelector(colors),
 
                         // 3. แถบเลื่อน/เลือกเดือน (แสดงเฉพาะโหมดรายเดือน)
-                        if (_isMonthlyView) ...[
+                        /*if (_isMonthlyView) ...[
                           _buildMonthNavigationBar(colors),
                           if (_availableMonths.isNotEmpty)
                             _buildQuickMonthChips(colors),
-                        ],
+                        ],*/
 
                         // 4. แถบค้นหา (ถ้ากดเปิด)
                         if (_showSearchBar) _buildSearchBarWidget(colors),
@@ -915,8 +975,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'แยกรายเดือน',
                       style: TextStyle(
                         fontSize: 13,
-                        fontWeight:
-                            _isMonthlyView ? FontWeight.bold : FontWeight.w500,
+                        fontWeight: _isMonthlyView
+                            ? FontWeight.bold
+                            : FontWeight.w500,
                         color: _isMonthlyView ? Colors.white : Colors.grey[700],
                       ),
                     ),
@@ -964,9 +1025,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'ดูข้อมูลรวมทั้งหมด',
                       style: TextStyle(
                         fontSize: 13,
-                        fontWeight:
-                            !_isMonthlyView ? FontWeight.bold : FontWeight.w500,
-                        color: !_isMonthlyView ? Colors.white : Colors.grey[700],
+                        fontWeight: !_isMonthlyView
+                            ? FontWeight.bold
+                            : FontWeight.w500,
+                        color: !_isMonthlyView
+                            ? Colors.white
+                            : Colors.grey[700],
                       ),
                     ),
                   ],
@@ -1073,7 +1137,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               },
               borderRadius: BorderRadius.circular(10),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: isSelected ? colors.primary : colors.surface,
                   borderRadius: BorderRadius.circular(10),
@@ -1088,8 +1155,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     '${_formatMonthYearShort(m)} ($count)',
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight:
-                          isSelected ? FontWeight.bold : FontWeight.w500,
+                      fontWeight: isSelected
+                          ? FontWeight.bold
+                          : FontWeight.w500,
                       color: isSelected ? Colors.white : Colors.grey[700],
                     ),
                   ),
@@ -1124,7 +1192,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               : null,
           filled: true,
           fillColor: colors.surface,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 10,
+            horizontal: 14,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
@@ -1200,10 +1271,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           '${f['title']} (${f['count']})',
                           style: TextStyle(
                             fontSize: 11.5,
-                            fontWeight:
-                                isSelected ? FontWeight.bold : FontWeight.w500,
-                            color:
-                                isSelected ? colors.primary : Colors.grey[700],
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: isSelected
+                                ? colors.primary
+                                : Colors.grey[700],
                           ),
                         ),
                       ),
@@ -1229,9 +1302,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             child: Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: _showSearchBar
-                    ? colors.primary
-                    : colors.surface,
+                color: _showSearchBar ? colors.primary : colors.surface,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: _showSearchBar
@@ -1306,8 +1377,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                     const Spacer(),
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFD97706).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(6),
@@ -1421,11 +1494,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     color: categoryColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(
-                    categoryIcon,
-                    color: categoryColor,
-                    size: 22,
-                  ),
+                  child: Icon(categoryIcon, color: categoryColor, size: 22),
                 ),
                 const SizedBox(width: 12),
 
@@ -1556,10 +1625,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             if (selectedOpt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: colors.primary.withValues(alpha: 0.07),
                   borderRadius: BorderRadius.circular(6),
@@ -1600,7 +1666,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               const SizedBox(height: 8),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.grey[100],
                   borderRadius: BorderRadius.circular(8),
@@ -1616,10 +1685,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Expanded(
                       child: Text(
                         note,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[700],
-                        ),
+                        style: TextStyle(fontSize: 12, color: Colors.grey[700]),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1664,9 +1730,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               shape: BoxShape.circle,
             ),
             child: Icon(
-              isSearching
-                  ? Icons.search_off_rounded
-                  : Icons.history_rounded,
+              isSearching ? Icons.search_off_rounded : Icons.history_rounded,
               size: 38,
               color: colors.primary,
             ),
@@ -1676,8 +1740,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             isSearching
                 ? 'ไม่พบข้อมูลที่ตรงกับคำค้น'
                 : (_isMonthlyView
-                    ? 'ไม่มีประวัติในเดือน $currentMonthText'
-                    : 'ยังไม่มีประวัติการทำรายการ'),
+                      ? 'ไม่มีประวัติในเดือน $currentMonthText'
+                      : 'ยังไม่มีประวัติการทำรายการ'),
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 16,
@@ -1690,8 +1754,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             isSearching
                 ? 'ลองตรวจสอบคำสะกด หรือล้างคำค้นหาเพื่อดูข้อมูลทั้งหมด'
                 : (_isMonthlyView
-                    ? 'คุณสามารถสลับไปดู "ข้อมูลรวมทั้งหมด" หรือเลือกเดือนอื่นที่มีรายการได้'
-                    : 'เมื่อคุณกดเครื่องหมายถูก (✓) จากรายการในหน้าแรก หรือกดปุ่ม + ด้านล่าง ข้อมูลจะปรากฏที่นี่'),
+                      ? 'คุณสามารถสลับไปดู "ข้อมูลรวมทั้งหมด" หรือเลือกเดือนอื่นที่มีรายการได้'
+                      : 'เมื่อคุณกดเครื่องหมายถูก (✓) จากรายการในหน้าแรก หรือกดปุ่ม + ด้านล่าง ข้อมูลจะปรากฏที่นี่'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
@@ -1737,7 +1801,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.primary,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1747,4 +1814,4 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
   }
-}
+}*/

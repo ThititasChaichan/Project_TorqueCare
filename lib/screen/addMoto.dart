@@ -205,10 +205,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
         await batch.commit();
       }
 
-      final savedMoto = <String, dynamic>{
-        ...motoData,
-        'id': docRef.id,
-      };
+      final savedMoto = <String, dynamic>{...motoData, 'id': docRef.id};
 
       if (mounted) {
         final provider = context.read<MotoProvider>();
@@ -296,7 +293,9 @@ class _AddMotoPageState extends State<AddMotoPage> {
               if (psi != null)
                 _specChip('ลมยาง หน้า ${psi.front} / หลัง ${psi.rearSolo} PSI'),
               _specChip(
-                specs.hasCoolant ? 'ระบายความร้อนด้วยน้ำ' : 'ระบายความร้อนด้วยอากาศ',
+                specs.hasCoolant
+                    ? 'ระบายความร้อนด้วยน้ำ'
+                    : 'ระบายความร้อนด้วยอากาศ',
               ),
             ],
           ),
