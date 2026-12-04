@@ -34,6 +34,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
   bool _loadingProfile = false;
   bool _autoSetupReminders = true;
   bool _saving = false;
+  int _formVersion = 0;
 
   final distanceCtrl = TextEditingController();
   final plateCtrl = TextEditingController();
@@ -55,7 +56,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
     });
   }
 
-  Future<void> _loadModels(String brandId) async {
+  /*Future<void> _loadModels(String brandId) async {
     final snap = await FirebaseFirestore.instance
         .collection('motodata')
         .doc(brandId)
@@ -71,9 +72,40 @@ class _AddMotoPageState extends State<AddMotoPage> {
       variant = null;
       _profile = null;
     });
+  }*/
+
+  Future<void> _loadModels(String brandId) async {
+    final version = ++_formVersion;
+    setState(() {
+      model = null;
+      models = [];
+      years = [];
+      year = null;
+      variant = null;
+      _profile = null;
+      _loadingProfile = false;
+    });
+
+    final snap = await FirebaseFirestore.instance
+        .collection('motodata')
+        .doc(brandId)
+        .collection('models')
+        .get();
+    final list = snap.docs.map((d) => d.id).toList()..sort();
+    if (!mounted || version != _formVersion) return;
+    setState(() => models = list);
   }
 
   Future<void> _loadYears(String brandId, String modelId) async {
+    final version = ++_formVersion;
+    setState(() {
+      years = [];
+      year = null;
+      variant = null;
+      _profile = null;
+      _loadingProfile = false;
+    });
+
     final snap = await FirebaseFirestore.instance
         .collection('motodata')
         .doc(brandId)
@@ -82,13 +114,8 @@ class _AddMotoPageState extends State<AddMotoPage> {
         .collection('years')
         .get();
     final list = snap.docs.map((d) => d.id).toList()..sort();
-    if (!mounted) return;
-    setState(() {
-      years = list;
-      year = null;
-      variant = null;
-      _profile = null;
-    });
+    if (!mounted || version != _formVersion) return;
+    setState(() => years = list);
   }
 
   Future<void> _loadSelectedProfile(
@@ -96,6 +123,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
     String modelId,
     String yearId,
   ) async {
+    final version = ++_formVersion;
     setState(() {
       _loadingProfile = true;
       variant = null;
@@ -108,7 +136,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
       year: yearId,
     );
 
-    if (!mounted) return;
+    if (!mounted || version != _formVersion) return;
     final variants = profile.specs?.variants ?? const [];
     final supportedFuels = profile.specs?.supportedFuels ?? const [];
 
@@ -116,7 +144,6 @@ class _AddMotoPageState extends State<AddMotoPage> {
       _profile = profile;
       _loadingProfile = false;
       variant = variants.isNotEmpty ? variants.first : null;
-      // แนะนำชนิดเชื้อเพลิงให้อัตโนมัติถ้ายังไม่ได้เลือก
       if (fuelType == null && supportedFuels.isNotEmpty) {
         final joined = supportedFuels.join(' ').toLowerCase();
         if (joined.contains('gasohol') || joined.contains('e20')) {
@@ -429,7 +456,8 @@ class _AddMotoPageState extends State<AddMotoPage> {
 
               /// Model
               DropdownButtonFormField<String>(
-                key: ValueKey('model_${models.length}_$model'),
+                //key: ValueKey('model_${models.length}_$model'),
+                key: ValueKey('model_${_formVersion}_$brand'),
                 decoration: InputDecoration(
                   labelText: 'รุ่น',
                   border: OutlineInputBorder(
@@ -449,7 +477,8 @@ class _AddMotoPageState extends State<AddMotoPage> {
 
               /// Year
               DropdownButtonFormField<String>(
-                key: ValueKey('year_${years.length}_$year'),
+                //key: ValueKey('year_${years.length}_$year'),
+                key: ValueKey('year_${_formVersion}_$model'),
                 decoration: InputDecoration(
                   labelText: 'ปี',
                   border: OutlineInputBorder(
@@ -580,7 +609,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
                       )
                     : const Text('บันทึก'),
               ),
-            ].withGap(16),
+            ].withGap(18),
           ),
         ),
       ),
