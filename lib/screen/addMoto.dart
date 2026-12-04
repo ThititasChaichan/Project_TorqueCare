@@ -433,6 +433,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
         child: Form(
           key: _formKey,
           child: ListView(
+            padding: const EdgeInsets.only(top: 8),
             children: [
               /// Brand
               DropdownButtonFormField<String>(
