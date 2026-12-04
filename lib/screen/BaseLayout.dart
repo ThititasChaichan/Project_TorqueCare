@@ -3,7 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:moto/screen/setting.dart';
 import 'package:moto/screen/home.dart';
 import 'package:moto/screen/notification.dart';
-import 'package:moto/screen/history.dart';
+import 'package:moto/screen/history_screen.dart';
 import 'package:moto/screen/event.dart';
 import 'package:moto/screen/report.dart';
 import 'package:provider/provider.dart';

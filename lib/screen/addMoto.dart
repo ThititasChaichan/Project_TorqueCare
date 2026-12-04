@@ -426,7 +426,6 @@ class _AddMotoPageState extends State<AddMotoPage> {
                 },
                 validator: (v) => v == null ? 'กรุณาเลือกยี่ห้อ' : null,
               ),
-              const SizedBox(height: 16),
 
               /// Model
               DropdownButtonFormField<String>(
@@ -447,7 +446,6 @@ class _AddMotoPageState extends State<AddMotoPage> {
                 },
                 validator: (v) => v == null ? 'กรุณาเลือกรุ่น' : null,
               ),
-              const SizedBox(height: 16),
 
               /// Year
               DropdownButtonFormField<String>(
@@ -470,14 +468,12 @@ class _AddMotoPageState extends State<AddMotoPage> {
                 },
                 validator: (v) => v == null ? 'กรุณาเลือกปี' : null,
               ),
-              const SizedBox(height: 16),
 
               if (_loadingProfile) ...[
                 LinearProgressIndicator(
                   backgroundColor: Colors.transparent,
                   color: colors.primary,
                 ),
-                const SizedBox(height: 12),
               ],
 
               /// Variant (แสดงเฉพาะรุ่นที่มีรุ่นย่อยดูแลต่างกัน เช่น ABS/CBS หรือ Standard/Tech MAX)
@@ -497,7 +493,6 @@ class _AddMotoPageState extends State<AddMotoPage> {
                   onChanged: (v) => setState(() => variant = v),
                   validator: (v) => v == null ? 'กรุณาเลือกรุ่นย่อย' : null,
                 ),
-                const SizedBox(height: 16),
               ],
 
               if (_profile != null && !_profile!.isEmpty)
@@ -519,14 +514,16 @@ class _AddMotoPageState extends State<AddMotoPage> {
                 onChanged: (v) => setState(() => fuelType = v),
                 validator: (v) => v == null ? 'กรุณาเลือกชนิดเชื้อเพลิง' : null,
               ),
-              const SizedBox(height: 16),
 
               /// Distance
               TextFormField(
                 controller: distanceCtrl,
                 maxLength: 9,
+                onChanged: (_) => setState(() {}), // เพิ่ม
                 decoration: InputDecoration(
                   labelText: 'ระยะทางปัจจุบัน (กม.)',
+                  counterText: '',
+                  suffixText: '${distanceCtrl.text.length}/9',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                   ),
@@ -536,14 +533,16 @@ class _AddMotoPageState extends State<AddMotoPage> {
                 validator: (v) =>
                     v == null || v.isEmpty ? 'กรุณากรอกระยะทาง' : null,
               ),
-              const SizedBox(height: 16),
 
               /// Plate
               TextFormField(
                 controller: plateCtrl,
                 maxLength: 15,
+                onChanged: (_) => setState(() {}), // เพิ่ม
                 decoration: InputDecoration(
                   labelText: 'เลขป้ายทะเบียน (เช่น 1กข 1234)',
+                  counterText: '',
+                  suffixText: '${plateCtrl.text.length}/15',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                   ),
@@ -553,14 +552,12 @@ class _AddMotoPageState extends State<AddMotoPage> {
                     ? 'กรุณากรอกป้ายทะเบียน'
                     : null,
               ),
-              const SizedBox(height: 12),
 
               /// Plate Province (Searchable Dropdown)
               ThaiProvinceDropdownField(
                 initialProvince: plateProvince,
                 onChanged: (prov) => plateProvince = prov,
               ),
-              const SizedBox(height: 20),
 
               if (_profile != null && !_profile!.isEmpty)
                 _buildAutoSetupCard(colors),
@@ -583,10 +580,21 @@ class _AddMotoPageState extends State<AddMotoPage> {
                       )
                     : const Text('บันทึก'),
               ),
-            ],
+            ].withGap(16),
           ),
         ),
       ),
     );
+  }
+}
+
+extension GapList on List<Widget> {
+  List<Widget> withGap(double gap) {
+    final result = <Widget>[];
+    for (var i = 0; i < length; i++) {
+      if (i > 0) result.add(SizedBox(height: gap));
+      result.add(this[i]);
+    }
+    return result;
   }
 }
