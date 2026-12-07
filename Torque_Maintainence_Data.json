@@ -7421,5 +7421,753 @@
         "supported_options": []
       }
     ]
+  },
+  {
+    "brand": "Honda",
+    "model": "CBR650R",
+    "years": [
+      "2021",
+      "2022",
+      "2023",
+      "2024"
+    ],
+    "specs": {
+      "transmission": "Manual (6-Speed)",
+      "cooling_system": "Liquid-cooled",
+      "engine_cc": 649,
+      "supported_fuels": [
+        "Gasohol 95",
+        "Gasohol 91",
+        "E20"
+      ],
+      "oil_capacity_liters": 2.3,
+      "oil_capacity_with_filter_liters": 2.6,
+      "gear_oil_capacity_liters": null,
+      "has_oil_filter": true,
+      "has_coolant": true,
+      "has_smart_key": false,
+      "variants": [
+        "Standard (ABS)",
+        "E-Clutch (ABS)"
+      ],
+      "front_brake": "Dual Disc (ABS)",
+      "rear_brake": "Single Disc (ABS)",
+      "tire_pressure_psi": {
+        "front": 36,
+        "rear_solo": 42,
+        "rear_pillion": 42
+      },
+      "first_service_km": 1000,
+      "year_note": "บิ๊กไบค์ 4 สูบเรียง 649 ซีซี"
+    },
+    "maintenance_parts": [
+      {
+        "part_id": "OIL_ENGINE",
+        "name": "น้ำมันเครื่องสังเคราะห์แท้",
+        "category": "fluids",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 1250,
+        "interval_km": 6000,
+        "interval_months": 6,
+        "note": "มาตรฐาน JASO MA2",
+        "supported_options": [
+          {
+            "grade": "สังเคราะห์แท้ 100% มาตรฐานศูนย์ (JASO MA2 10W-40)",
+            "estimated_price": 1250,
+            "interval_km": 6000,
+            "interval_months": 6
+          }
+        ]
+      },
+      {
+        "part_id": "OIL_FILTER",
+        "name": "ไส้กรองน้ำมันเครื่อง",
+        "category": "engine",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 380,
+        "interval_km": 12000,
+        "interval_months": 12,
+        "note": "เปลี่ยนพร้อมโอริง",
+        "supported_options": []
+      },
+      {
+        "part_id": "AIR_FILTER",
+        "name": "ไส้กรองอากาศ",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 680,
+        "interval_km": 18000,
+        "interval_months": 18,
+        "note": "เปลี่ยนตามสภาพฝุ่น",
+        "supported_options": []
+      },
+      {
+        "part_id": "BRAKE_PAD_FRONT",
+        "name": "ผ้าเบรกหน้า-หลัง และน้ำมันเบรก DOT 4",
+        "category": "braking",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1800,
+        "interval_km": 15000,
+        "interval_months": 18,
+        "note": "ตรวจผ้าเบรกและน้ำมันเบรก",
+        "supported_options": []
+      },
+      {
+        "part_id": "CHAIN_SPROCKET",
+        "name": "ชุดโซ่และสเตอร์หน้า-หลัง",
+        "category": "driveTrain",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 4800,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ล้างเคลือบโซ่ทุก 500-1000 กม.",
+        "supported_options": []
+      },
+      {
+        "part_id": "SPARK_PLUG",
+        "name": "หัวเทียน (หัวเทียน Iridium 4 หัว)",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 2200,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "หัวเทียน Iridium 4 หัว",
+        "supported_options": []
+      },
+      {
+        "part_id": "VALVE_CLEARANCE",
+        "name": "ตั้งวาล์วเครื่องยนต์และเช็คระบบส่งกำลัง",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "inspect_or_adjust",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 2500,
+        "interval_km": 24000,
+        "interval_months": 36,
+        "note": "เช็คระยะวาล์วตามคู่มือ",
+        "supported_options": []
+      },
+      {
+        "part_id": "COOLANT",
+        "name": "น้ำยาหล่อเย็นหม้อน้ำ",
+        "category": "fluids",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 450,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ถ่ายน้ำยาหล่อเย็นทุก 2 ปี",
+        "supported_options": []
+      },
+      {
+        "part_id": "TIRES",
+        "name": "ยางนอกเรเดียล (หน้า-หลัง)",
+        "category": "wheelsTires",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 9500,
+        "interval_km": 18000,
+        "interval_months": 24,
+        "note": "เช็คลมยางทุกสัปดาห์",
+        "supported_options": []
+      },
+      {
+        "part_id": "BATTERY",
+        "name": "ตรวจเช็คระบบไฟชาร์จและแบตเตอรี่ 12V",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1950,
+        "interval_km": 20000,
+        "interval_months": 24,
+        "note": "ตรวจแรงดันไฟชาร์จ",
+        "supported_options": []
+      }
+    ]
+  },
+  {
+    "brand": "Honda",
+    "model": "CB500X",
+    "years": [
+      "2021",
+      "2022",
+      "2023"
+    ],
+    "specs": {
+      "transmission": "Manual (6-Speed)",
+      "cooling_system": "Liquid-cooled",
+      "engine_cc": 471,
+      "supported_fuels": [
+        "Gasohol 95",
+        "Gasohol 91",
+        "E20"
+      ],
+      "oil_capacity_liters": 2.5,
+      "oil_capacity_with_filter_liters": 2.7,
+      "gear_oil_capacity_liters": null,
+      "has_oil_filter": true,
+      "has_coolant": true,
+      "has_smart_key": false,
+      "variants": [
+        "ABS"
+      ],
+      "front_brake": "Dual Disc (ABS)",
+      "rear_brake": "Single Disc (ABS)",
+      "tire_pressure_psi": {
+        "front": 33,
+        "rear_solo": 41,
+        "rear_pillion": 41
+      },
+      "first_service_km": 1000,
+      "year_note": "บิ๊กไบค์แอดเวนเจอร์ 471 ซีซี"
+    },
+    "maintenance_parts": [
+      {
+        "part_id": "OIL_ENGINE",
+        "name": "น้ำมันเครื่องสังเคราะห์แท้",
+        "category": "fluids",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 980,
+        "interval_km": 6000,
+        "interval_months": 6,
+        "note": "มาตรฐาน JASO MA2",
+        "supported_options": [
+          {
+            "grade": "สังเคราะห์แท้ 100% มาตรฐานศูนย์ (JASO MA2 10W-40)",
+            "estimated_price": 980,
+            "interval_km": 6000,
+            "interval_months": 6
+          }
+        ]
+      },
+      {
+        "part_id": "OIL_FILTER",
+        "name": "ไส้กรองน้ำมันเครื่อง",
+        "category": "engine",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 380,
+        "interval_km": 12000,
+        "interval_months": 12,
+        "note": "เปลี่ยนพร้อมโอริง",
+        "supported_options": []
+      },
+      {
+        "part_id": "AIR_FILTER",
+        "name": "ไส้กรองอากาศ",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 680,
+        "interval_km": 18000,
+        "interval_months": 18,
+        "note": "เปลี่ยนตามสภาพฝุ่น",
+        "supported_options": []
+      },
+      {
+        "part_id": "BRAKE_PAD_FRONT",
+        "name": "ผ้าเบรกหน้า-หลัง และน้ำมันเบรก DOT 4",
+        "category": "braking",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1800,
+        "interval_km": 15000,
+        "interval_months": 18,
+        "note": "ตรวจผ้าเบรกและน้ำมันเบรก",
+        "supported_options": []
+      },
+      {
+        "part_id": "CHAIN_SPROCKET",
+        "name": "ชุดโซ่และสเตอร์หน้า-หลัง",
+        "category": "driveTrain",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 3900,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ล้างเคลือบโซ่ทุก 500-1000 กม.",
+        "supported_options": []
+      },
+      {
+        "part_id": "SPARK_PLUG",
+        "name": "หัวเทียน (หัวเทียน 2 หัว)",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 900,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "หัวเทียน 2 หัว",
+        "supported_options": []
+      },
+      {
+        "part_id": "VALVE_CLEARANCE",
+        "name": "ตั้งวาล์วเครื่องยนต์และเช็คระบบส่งกำลัง",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "inspect_or_adjust",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 2500,
+        "interval_km": 24000,
+        "interval_months": 36,
+        "note": "เช็คระยะวาล์วตามคู่มือ",
+        "supported_options": []
+      },
+      {
+        "part_id": "COOLANT",
+        "name": "น้ำยาหล่อเย็นหม้อน้ำ",
+        "category": "fluids",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 450,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ถ่ายน้ำยาหล่อเย็นทุก 2 ปี",
+        "supported_options": []
+      },
+      {
+        "part_id": "TIRES",
+        "name": "ยางนอกเรเดียล (หน้า-หลัง)",
+        "category": "wheelsTires",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 7800,
+        "interval_km": 18000,
+        "interval_months": 24,
+        "note": "เช็คลมยางทุกสัปดาห์",
+        "supported_options": []
+      },
+      {
+        "part_id": "BATTERY",
+        "name": "ตรวจเช็คระบบไฟชาร์จและแบตเตอรี่ 12V",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1950,
+        "interval_km": 20000,
+        "interval_months": 24,
+        "note": "ตรวจแรงดันไฟชาร์จ",
+        "supported_options": []
+      }
+    ]
+  },
+  {
+    "brand": "Yamaha",
+    "model": "MT-07",
+    "years": [
+      "2021",
+      "2022",
+      "2023",
+      "2024"
+    ],
+    "specs": {
+      "transmission": "Manual (6-Speed)",
+      "cooling_system": "Liquid-cooled",
+      "engine_cc": 689,
+      "supported_fuels": [
+        "Gasohol 95",
+        "Gasohol 91",
+        "E20"
+      ],
+      "oil_capacity_liters": 2.3,
+      "oil_capacity_with_filter_liters": 2.6,
+      "gear_oil_capacity_liters": null,
+      "has_oil_filter": true,
+      "has_coolant": true,
+      "has_smart_key": false,
+      "variants": [
+        "ABS"
+      ],
+      "front_brake": "Dual Disc (ABS)",
+      "rear_brake": "Single Disc (ABS)",
+      "tire_pressure_psi": {
+        "front": 33,
+        "rear_solo": 36,
+        "rear_pillion": 36
+      },
+      "first_service_km": 1000,
+      "year_note": "บิ๊กไบค์เนคเก็ต CP2 689 ซีซี"
+    },
+    "maintenance_parts": [
+      {
+        "part_id": "OIL_ENGINE",
+        "name": "น้ำมันเครื่องสังเคราะห์แท้",
+        "category": "fluids",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 1200,
+        "interval_km": 5000,
+        "interval_months": 6,
+        "note": "มาตรฐาน JASO MA2",
+        "supported_options": [
+          {
+            "grade": "สังเคราะห์แท้ 100% มาตรฐานศูนย์ (JASO MA2 10W-40)",
+            "estimated_price": 1200,
+            "interval_km": 5000,
+            "interval_months": 6
+          }
+        ]
+      },
+      {
+        "part_id": "OIL_FILTER",
+        "name": "ไส้กรองน้ำมันเครื่อง",
+        "category": "engine",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 380,
+        "interval_km": 10000,
+        "interval_months": 12,
+        "note": "เปลี่ยนพร้อมโอริง",
+        "supported_options": []
+      },
+      {
+        "part_id": "AIR_FILTER",
+        "name": "ไส้กรองอากาศ",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 680,
+        "interval_km": 18000,
+        "interval_months": 18,
+        "note": "เปลี่ยนตามสภาพฝุ่น",
+        "supported_options": []
+      },
+      {
+        "part_id": "BRAKE_PAD_FRONT",
+        "name": "ผ้าเบรกหน้า-หลัง และน้ำมันเบรก DOT 4",
+        "category": "braking",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1800,
+        "interval_km": 15000,
+        "interval_months": 18,
+        "note": "ตรวจผ้าเบรกและน้ำมันเบรก",
+        "supported_options": []
+      },
+      {
+        "part_id": "CHAIN_SPROCKET",
+        "name": "ชุดโซ่และสเตอร์หน้า-หลัง",
+        "category": "driveTrain",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 4500,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ล้างเคลือบโซ่ทุก 500-1000 กม.",
+        "supported_options": []
+      },
+      {
+        "part_id": "SPARK_PLUG",
+        "name": "หัวเทียน (หัวเทียน 2 หัว)",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 950,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "หัวเทียน 2 หัว",
+        "supported_options": []
+      },
+      {
+        "part_id": "VALVE_CLEARANCE",
+        "name": "ตั้งวาล์วเครื่องยนต์และเช็คระบบส่งกำลัง",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "inspect_or_adjust",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 2500,
+        "interval_km": 40000,
+        "interval_months": 36,
+        "note": "เช็คระยะวาล์วตามคู่มือ",
+        "supported_options": []
+      },
+      {
+        "part_id": "COOLANT",
+        "name": "น้ำยาหล่อเย็นหม้อน้ำ",
+        "category": "fluids",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 450,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ถ่ายน้ำยาหล่อเย็นทุก 2 ปี",
+        "supported_options": []
+      },
+      {
+        "part_id": "TIRES",
+        "name": "ยางนอกเรเดียล (หน้า-หลัง)",
+        "category": "wheelsTires",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 9200,
+        "interval_km": 18000,
+        "interval_months": 24,
+        "note": "เช็คลมยางทุกสัปดาห์",
+        "supported_options": []
+      },
+      {
+        "part_id": "BATTERY",
+        "name": "ตรวจเช็คระบบไฟชาร์จและแบตเตอรี่ 12V",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1950,
+        "interval_km": 20000,
+        "interval_months": 24,
+        "note": "ตรวจแรงดันไฟชาร์จ",
+        "supported_options": []
+      }
+    ]
+  },
+  {
+    "brand": "Kawasaki",
+    "model": "Ninja 400",
+    "years": [
+      "2021",
+      "2022",
+      "2023"
+    ],
+    "specs": {
+      "transmission": "Manual (6-Speed)",
+      "cooling_system": "Liquid-cooled",
+      "engine_cc": 399,
+      "supported_fuels": [
+        "Gasohol 95",
+        "Gasohol 91",
+        "E20"
+      ],
+      "oil_capacity_liters": 1.7,
+      "oil_capacity_with_filter_liters": 2,
+      "gear_oil_capacity_liters": null,
+      "has_oil_filter": true,
+      "has_coolant": true,
+      "has_smart_key": false,
+      "variants": [
+        "ABS",
+        "SE (ABS)"
+      ],
+      "front_brake": "Single Disc (ABS)",
+      "rear_brake": "Single Disc (ABS)",
+      "tire_pressure_psi": {
+        "front": 28,
+        "rear_solo": 32,
+        "rear_pillion": 32
+      },
+      "first_service_km": 1000,
+      "year_note": "สปอร์ตบิ๊กไบค์ 399 ซีซี"
+    },
+    "maintenance_parts": [
+      {
+        "part_id": "OIL_ENGINE",
+        "name": "น้ำมันเครื่องสังเคราะห์แท้",
+        "category": "fluids",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 950,
+        "interval_km": 6000,
+        "interval_months": 6,
+        "note": "มาตรฐาน JASO MA2",
+        "supported_options": [
+          {
+            "grade": "สังเคราะห์แท้ 100% มาตรฐานศูนย์ (JASO MA2 10W-40)",
+            "estimated_price": 950,
+            "interval_km": 6000,
+            "interval_months": 6
+          }
+        ]
+      },
+      {
+        "part_id": "OIL_FILTER",
+        "name": "ไส้กรองน้ำมันเครื่อง",
+        "category": "engine",
+        "priority": "high",
+        "action_required": "replace",
+        "include_in_first_service": true,
+        "applicable_variants": [],
+        "estimated_price": 380,
+        "interval_km": 12000,
+        "interval_months": 12,
+        "note": "เปลี่ยนพร้อมโอริง",
+        "supported_options": []
+      },
+      {
+        "part_id": "AIR_FILTER",
+        "name": "ไส้กรองอากาศ",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 680,
+        "interval_km": 18000,
+        "interval_months": 18,
+        "note": "เปลี่ยนตามสภาพฝุ่น",
+        "supported_options": []
+      },
+      {
+        "part_id": "BRAKE_PAD_FRONT",
+        "name": "ผ้าเบรกหน้า-หลัง และน้ำมันเบรก DOT 4",
+        "category": "braking",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1800,
+        "interval_km": 15000,
+        "interval_months": 18,
+        "note": "ตรวจผ้าเบรกและน้ำมันเบรก",
+        "supported_options": []
+      },
+      {
+        "part_id": "CHAIN_SPROCKET",
+        "name": "ชุดโซ่และสเตอร์หน้า-หลัง",
+        "category": "driveTrain",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 3600,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ล้างเคลือบโซ่ทุก 500-1000 กม.",
+        "supported_options": []
+      },
+      {
+        "part_id": "SPARK_PLUG",
+        "name": "หัวเทียน (หัวเทียน 2 หัว)",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 880,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "หัวเทียน 2 หัว",
+        "supported_options": []
+      },
+      {
+        "part_id": "VALVE_CLEARANCE",
+        "name": "ตั้งวาล์วเครื่องยนต์และเช็คระบบส่งกำลัง",
+        "category": "engine",
+        "priority": "medium",
+        "action_required": "inspect_or_adjust",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 2500,
+        "interval_km": 24000,
+        "interval_months": 36,
+        "note": "เช็คระยะวาล์วตามคู่มือ",
+        "supported_options": []
+      },
+      {
+        "part_id": "COOLANT",
+        "name": "น้ำยาหล่อเย็นหม้อน้ำ",
+        "category": "fluids",
+        "priority": "medium",
+        "action_required": "replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 450,
+        "interval_km": 24000,
+        "interval_months": 24,
+        "note": "ถ่ายน้ำยาหล่อเย็นทุก 2 ปี",
+        "supported_options": []
+      },
+      {
+        "part_id": "TIRES",
+        "name": "ยางนอกเรเดียล (หน้า-หลัง)",
+        "category": "wheelsTires",
+        "priority": "high",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 7200,
+        "interval_km": 18000,
+        "interval_months": 24,
+        "note": "เช็คลมยางทุกสัปดาห์",
+        "supported_options": []
+      },
+      {
+        "part_id": "BATTERY",
+        "name": "ตรวจเช็คระบบไฟชาร์จและแบตเตอรี่ 12V",
+        "category": "electrical",
+        "priority": "medium",
+        "action_required": "inspect_or_replace",
+        "include_in_first_service": false,
+        "applicable_variants": [],
+        "estimated_price": 1950,
+        "interval_km": 20000,
+        "interval_months": 24,
+        "note": "ตรวจแรงดันไฟชาร์จ",
+        "supported_options": []
+      }
+    ]
   }
 ]

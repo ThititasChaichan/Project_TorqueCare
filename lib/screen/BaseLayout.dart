@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:moto/screen/setting.dart';
 import 'package:moto/screen/home.dart';
 import 'package:moto/screen/notification.dart';
 import 'package:moto/screen/history.dart';
 import 'package:moto/screen/event.dart';
+import 'package:moto/screen/editMoto.dart';
+import 'package:moto/screen/motoProfile.dart';
 import 'package:moto/screen/report.dart';
 import 'package:provider/provider.dart';
 import '../moto_provider.dart';
@@ -23,12 +26,17 @@ class BaseLayout extends StatefulWidget {
   State<BaseLayout> createState() => _BaseLayoutState();
 }
 
-class _BaseLayoutState extends State<BaseLayout>
-    with SingleTickerProviderStateMixin {
+class _BaseLayoutState extends State<BaseLayout> with TickerProviderStateMixin {
   late int _currentIndex;
   final List<Widget?> _tabPages = List<Widget?>.filled(5, null);
+  Widget? _embeddedSettingPage;
+  bool _isSettingOpen = false;
+
   late final AnimationController _fadeController;
   late final Animation<double> _fadeAnimation;
+  late final AnimationController _settingController;
+  late final Animation<double> _settingAnimation;
+  late final Animation<Offset> _settingSlideAnimation;
 
   @override
   void initState() {
@@ -45,6 +53,22 @@ class _BaseLayoutState extends State<BaseLayout>
       parent: _fadeController,
       curve: Curves.easeOut,
     );
+
+    _settingController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      reverseDuration: const Duration(milliseconds: 280),
+      value: 0.0,
+    );
+    _settingAnimation = CurvedAnimation(
+      parent: _settingController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInOutCubic,
+    );
+    _settingSlideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.025),
+      end: Offset.zero,
+    ).animate(_settingAnimation);
   }
 
   @override
@@ -53,6 +77,10 @@ class _BaseLayoutState extends State<BaseLayout>
     if (oldWidget.activeIndex != widget.activeIndex) {
       _currentIndex = widget.activeIndex.clamp(0, 4);
       _ensureTabCreated(_currentIndex);
+      if (_isSettingOpen) {
+        _isSettingOpen = false;
+        _settingController.reverse();
+      }
       _fadeController.forward(from: 0.0);
     }
   }
@@ -60,7 +88,44 @@ class _BaseLayoutState extends State<BaseLayout>
   @override
   void dispose() {
     _fadeController.dispose();
+    _settingController.dispose();
     super.dispose();
+  }
+
+  void _toggleSetting([bool? forceOpen]) {
+    final bool nextOpen = forceOpen ?? !_isSettingOpen;
+    if (nextOpen == _isSettingOpen) return;
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _isSettingOpen = nextOpen;
+      if (nextOpen) {
+        _embeddedSettingPage ??= RepaintBoundary(
+          child: SettingScreen(
+            embedded: true,
+            onSelectTab: _onSelectTabFromSetting,
+          ),
+        );
+      }
+    });
+
+    if (nextOpen) {
+      _settingController.forward();
+    } else {
+      _settingController.reverse();
+    }
+  }
+
+  void _onSelectTabFromSetting(int index) {
+    final target = index.clamp(0, 4);
+    context.read<MotoProvider>().setIndex(_currentIndex);
+    setState(() {
+      _currentIndex = target;
+      _ensureTabCreated(target);
+      _isSettingOpen = false;
+    });
+    _settingController.reverse();
+    _fadeController.forward(from: 0.0);
   }
 
   void _ensureTabCreated(int index, {Widget? initialOverride}) {
@@ -93,6 +158,10 @@ class _BaseLayoutState extends State<BaseLayout>
   }
 
   void _onSelectTab(int index) {
+    if (_isSettingOpen) {
+      _onSelectTabFromSetting(index);
+      return;
+    }
     if (index == _currentIndex) return;
     context.read<MotoProvider>().setIndex(_currentIndex);
     setState(() {
@@ -105,7 +174,7 @@ class _BaseLayoutState extends State<BaseLayout>
   String _getTitle(int index) {
     switch (index) {
       case 0:
-        return 'หน้าแรก';
+        return 'TorqueCare';
       case 1:
         return 'การแจ้งเตือน';
       case 2:
@@ -115,32 +184,154 @@ class _BaseLayoutState extends State<BaseLayout>
       case 4:
         return 'กิจกรรม';
       default:
-        return 'หน้าแรก';
+        return 'TorqueCare';
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: buildCustomAppBar(
-        context: context,
-        title: _getTitle(_currentIndex),
-      ),
-      body: FadeTransition(
-        opacity: _fadeAnimation,
-        child: IndexedStack(
-          index: _currentIndex,
-          children: List.generate(
-            5,
-            (i) => _tabPages[i] ?? const SizedBox.shrink(),
-          ),
+    final colors = context.watch<ThemeProvider>().colors;
+    final isDarkAppBar =
+        ThemeData.estimateBrightnessForColor(colors.appBarBg) ==
+        Brightness.dark;
+    final activeTitle = _isSettingOpen ? 'Setting' : _getTitle(_currentIndex);
+
+    return PopScope(
+      canPop: !_isSettingOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSettingOpen) {
+          _toggleSetting(false);
+        }
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: isDarkAppBar
+              ? Brightness.light
+              : Brightness.dark,
+          statusBarBrightness: isDarkAppBar
+              ? Brightness.dark
+              : Brightness.light,
         ),
-      ),
-      bottomNavigationBar: RepaintBoundary(
-        child: bottomNavigationBar(
-          context,
-          _currentIndex,
-          onTabSelected: _onSelectTab,
+        child: Scaffold(
+          body: Column(
+            children: [
+              // AppBar ที่ยืด-หดแถบข้อมูลรถอย่างนุ่มนวลเมื่อสลับระหว่างหน้าทั่วไป <-> หน้า Setting
+              Material(
+                color: colors.appBarBg,
+                child: SafeArea(
+                  bottom: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(height: 4),
+                      buildSharedAppBarTopRow(
+                        context: context,
+                        title: activeTitle,
+                        colors: colors,
+                        onMenuPressed: _toggleSetting,
+                      ),
+                      AnimatedBuilder(
+                        animation: _settingAnimation,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 12),
+                          child: buildMotoSelectorBarWidget(
+                            context: context,
+                            colors: colors,
+                          ),
+                        ),
+                        builder: (context, motoBarChild) {
+                          final double t = _settingAnimation.value;
+                          final double expandFactor = (1.0 - t).clamp(0.0, 1.0);
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (expandFactor > 0.0)
+                                ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    heightFactor: expandFactor,
+                                    child: Opacity(
+                                      opacity: (1.0 - t * 1.35).clamp(0.0, 1.0),
+                                      child: motoBarChild,
+                                    ),
+                                  ),
+                                ),
+                              if (t > 0.0) SizedBox(height: 8.0 * t),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // พื้นที่เนื้อหา สลับสมูทระหว่างหน้าทั่วไปและหน้า Setting โดยรักษา State เดิมครบ
+              Expanded(
+                child: AnimatedBuilder(
+                  animation: _settingAnimation,
+                  builder: (context, _) {
+                    final bool showSettingLayer =
+                        _isSettingOpen || _settingAnimation.value > 0.0;
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        IgnorePointer(
+                          ignoring: _isSettingOpen,
+                          child: FadeTransition(
+                            opacity: _fadeAnimation,
+                            child: IndexedStack(
+                              index: _currentIndex,
+                              children: List.generate(
+                                5,
+                                (i) => _tabPages[i] ?? const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (showSettingLayer && _embeddedSettingPage != null)
+                          IgnorePointer(
+                            ignoring: !_isSettingOpen,
+                            child: FadeTransition(
+                              opacity: _settingAnimation,
+                              child: SlideTransition(
+                                position: _settingSlideAnimation,
+                                child: _embeddedSettingPage!,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: AnimatedBuilder(
+            animation: _settingAnimation,
+            child: RepaintBoundary(
+              child: bottomNavigationBar(
+                context,
+                _currentIndex,
+                onTabSelected: _onSelectTab,
+              ),
+            ),
+            builder: (context, navChild) {
+              final double factor = (1.0 - _settingAnimation.value).clamp(
+                0.0,
+                1.0,
+              );
+              if (factor <= 0.0) return const SizedBox.shrink();
+              return ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: factor,
+                  child: Opacity(opacity: factor, child: navChild),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -170,30 +361,36 @@ Widget buildSharedAppBarTopRow({
       children: [
         SizedBox(width: screenWidth * 0.02),
         IconButton(
-          icon: Icon(
-            Icons.menu,
-            size: menuIconSize,
-            color: colors.appBarText,
-          ),
+          icon: Icon(Icons.menu, size: menuIconSize, color: colors.appBarText),
           onPressed: onMenuPressed,
         ),
-        SvgPicture.asset(
-          'assets/SVG_light_logo.svg',
-          height: logoHeight,
-        ),
+        SvgPicture.asset('assets/SVG_light_logo.svg', height: logoHeight),
         SizedBox(width: screenWidth * 0.025),
         Expanded(
           child: Align(
             alignment: Alignment.centerLeft,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                title,
-                style: TextStyle(
-                  color: colors.appBarText,
-                  fontSize: titleFontSize,
-                  fontWeight: FontWeight.bold,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              layoutBuilder: (currentChild, previousChildren) {
+                return Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    ...previousChildren,
+                    if (currentChild != null) currentChild,
+                  ],
+                );
+              },
+              child: FittedBox(
+                key: ValueKey<String>(title),
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: colors.appBarText,
+                    fontSize: titleFontSize,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ),
@@ -201,6 +398,87 @@ Widget buildSharedAppBarTopRow({
         ),
         SizedBox(width: screenWidth * 0.03),
       ],
+    ),
+  );
+}
+
+/// แถบแสดงและเลือกรถจักรยานยนต์ใน AppBar (แยกเป็น Widget เพื่อใช้กับอนิเมชั่นยืด-หดอย่างลื่นไหล)
+Widget buildMotoSelectorBarWidget({
+  required BuildContext context,
+  required AppColors colors,
+}) {
+  final media = MediaQuery.of(context);
+  final screenHeight = media.size.height;
+  final screenWidth = media.size.width;
+  final moto = context.watch<MotoProvider>().selectedMoto;
+
+  final String brandText = (moto?['brand'] ?? '-').toString();
+  final String modelText = (moto?['model'] ?? '-').toString();
+  final String plateText = (moto?['plate'] ?? '-').toString();
+  final double minMotoBarHeight = (screenHeight * 0.05).clamp(40.0, 50.0);
+
+  final double brandFontSize = (screenWidth * 0.046).clamp(14.0, 19.0);
+  final double modelFontSize = (screenWidth * 0.042).clamp(13.0, 17.5);
+  final double plateFontSize = (screenWidth * 0.038).clamp(12.0, 16.0);
+
+  return Center(
+    child: Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _openMotoSelectorSheet(context, colors),
+        child: Container(
+          width: screenWidth * 0.95,
+          constraints: BoxConstraints(minHeight: minMotoBarHeight),
+          padding: EdgeInsets.symmetric(
+            horizontal: screenWidth * 0.03,
+            vertical: 6,
+          ),
+          child: Row(
+            children: [
+              buildMotoBrandLogo(
+                moto?['brand']?.toString(),
+                size: (screenWidth * 0.095).clamp(28.0, 40.0),
+                fallbackColor: colors.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: brandText,
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: brandFontSize,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      TextSpan(
+                        text: ' $modelText',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: modelFontSize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      TextSpan(
+                        text: ' | $plateText',
+                        style: TextStyle(
+                          color: Colors.black87,
+                          fontSize: plateFontSize,
+                        ),
+                      ),
+                    ],
+                  ),
+                  softWrap: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -231,10 +509,6 @@ PreferredSizeWidget buildCustomAppBar({
   final double totalAppBarHeight =
       4.0 + headerRowHeight + 6.0 + minMotoBarHeight + 12.0 + extraHeight;
 
-  final double brandFontSize = (screenWidth * 0.046).clamp(14.0, 19.0);
-  final double modelFontSize = (screenWidth * 0.042).clamp(13.0, 17.5);
-  final double plateFontSize = (screenWidth * 0.038).clamp(12.0, 16.0);
-
   return PreferredSize(
     preferredSize: Size.fromHeight(totalAppBarHeight),
     child: AppBar(
@@ -263,80 +537,7 @@ PreferredSizeWidget buildCustomAppBar({
               },
             ),
             const SizedBox(height: 6),
-            Material(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => _openMotoSelectorSheet(context, colors),
-                child: Container(
-                  width: screenWidth * 0.95,
-                  constraints: BoxConstraints(minHeight: minMotoBarHeight),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: screenWidth * 0.03,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      if (moto?['brand'] == 'Honda')
-                        SvgPicture.asset(
-                          'assets/moto_logo/honda.svg',
-                          width: (screenWidth * 0.095).clamp(28.0, 40.0),
-                        )
-                      else if (moto?['brand'] == 'Yamaha')
-                        SvgPicture.asset(
-                          'assets/moto_logo/yamaha.svg',
-                          width: (screenWidth * 0.095).clamp(28.0, 40.0),
-                        )
-                      else if (moto?['brand'] == 'Suzuki')
-                        SvgPicture.asset(
-                          'assets/moto_logo/suzuki.svg',
-                          width: (screenWidth * 0.095).clamp(28.0, 40.0),
-                        )
-                      else
-                        Icon(
-                          Icons.motorcycle,
-                          size: (screenWidth * 0.068).clamp(22.0, 30.0),
-                          color: Colors.teal,
-                        ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: brandText,
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontSize: brandFontSize,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              TextSpan(
-                                text: ' $modelText',
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontSize: modelFontSize,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              TextSpan(
-                                text: ' | $plateText',
-                                style: TextStyle(
-                                  color: Colors.black87,
-                                  fontSize: plateFontSize,
-                                ),
-                              ),
-                            ],
-                          ),
-                          softWrap: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            buildMotoSelectorBarWidget(context: context, colors: colors),
           ],
         ),
       ),
@@ -403,10 +604,35 @@ Future<void> _openMotoSelectorSheet(
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       Text(
-                        '${motos.length} คัน',
-                        style: TextStyle(color: Colors.grey[500]),
+                        '(${motos.length} คัน)',
+                        style: TextStyle(color: Colors.grey[500], fontSize: 13),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const MotoProfilePage(allowBack: true),
+                            ),
+                          );
+                        },
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: colors.primary,
+                        ),
+                        icon: const Icon(Icons.garage_outlined, size: 17),
+                        label: const Text(
+                          'จัดการรถทั้งหมด',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -444,13 +670,11 @@ Future<void> _openMotoSelectorSheet(
                             borderRadius: BorderRadius.circular(10),
                           ),
                           padding: const EdgeInsets.all(8),
-                          child: brand == 'Honda'
-                              ? SvgPicture.asset('assets/moto_logo/honda.svg')
-                              : brand == 'Yamaha'
-                              ? SvgPicture.asset('assets/moto_logo/yamaha.svg')
-                              : brand == 'Suzuki'
-                              ? SvgPicture.asset('assets/moto_logo/suzuki.svg')
-                              : Icon(Icons.motorcycle, color: colors.primary),
+                          child: buildMotoBrandLogo(
+                            brand.toString(),
+                            size: 32,
+                            fallbackColor: colors.primary,
+                          ),
                         ),
                         title: Text(
                           '$brand $model',
@@ -466,9 +690,46 @@ Future<void> _openMotoSelectorSheet(
                             fontSize: 13,
                           ),
                         ),
-                        trailing: isSelected
-                            ? Icon(Icons.check_circle, color: colors.primary)
-                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isSelected)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Icon(
+                                  Icons.check_circle,
+                                  color: colors.primary,
+                                  size: 21,
+                                ),
+                              ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'แก้ไขข้อมูลรถคันนี้',
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                size: 19,
+                                color: colors.primary,
+                              ),
+                              onPressed: () async {
+                                Navigator.pop(ctx);
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => EditMotoPage(
+                                      motoId: m['id'].toString(),
+                                      existingData: m,
+                                    ),
+                                  ),
+                                );
+                                if (context.mounted) {
+                                  await provider.loadMotosFromFirestore(
+                                    uid: user.uid,
+                                  );
+                                }
+                              },
+                            ),
+                          ],
+                        ),
                         onTap: () {
                           sheetCtx.read<MotoProvider>().setMoto(m);
                           Navigator.pop(ctx);
@@ -586,10 +847,7 @@ class _AnimatedBarState extends State<AnimatedBar>
     if (oldWidget.activeIndex != widget.activeIndex) {
       final newX = getAlignX(widget.activeIndex, 5);
 
-      _alignX = Tween<double>(
-        begin: _currentX,
-        end: newX,
-      ).animate(
+      _alignX = Tween<double>(begin: _currentX, end: newX).animate(
         CurvedAnimation(parent: _controller, curve: _snappySpringCurve),
       );
 

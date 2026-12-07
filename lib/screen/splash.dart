@@ -33,7 +33,7 @@ class _SplashScreenState extends State<SplashScreen>
 
     _logoFade = CurvedAnimation(parent: _introCtrl, curve: Curves.easeOut);
     _logoScale = Tween<double>(
-      begin: 0.88,
+      begin: 0.38,
       end: 1.0,
     ).animate(CurvedAnimation(parent: _introCtrl, curve: Curves.easeOutBack));
     _sheetProgress = CurvedAnimation(
@@ -151,7 +151,11 @@ class _SplashScreenState extends State<SplashScreen>
                                     scale: _logoScale,
                                     child: isKeyboardOpen
                                         ? _buildCompactKeyboardHeader()
-                                        : _buildFullBrandHero(),
+                                        : _buildFullBrandHero(
+                                            sheetProgress: _introFinished
+                                                ? _sheetProgress.value
+                                                : 0.0,
+                                          ),
                                   ),
                                 ),
                               ),
@@ -210,30 +214,23 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 
-  /// แสดงโลโก้แบบเต็มเมื่อยังไม่ได้เปิดคีย์บอร์ด
-  Widget _buildFullBrandHero() {
+  /// แสดงโลโก้แบบเต็มไร้กรอบเมื่อยังไม่ได้เปิดคีย์บอร์ด พร้อมขยายใหญ่เต็มตาในจังหวะเปิดตัว
+  Widget _buildFullBrandHero({required double sheetProgress}) {
+    final double logoWidth = 186.0 - (48.0 * sheetProgress);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          child: Image.asset(
-            'assets/SVG_light_logo.png',
-            width: 118,
-            fit: BoxFit.contain,
-          ),
+        Image.asset(
+          'assets/SVG_light_logo.png',
+          width: logoWidth,
+          fit: BoxFit.contain,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         const Text(
           'TorqueCare',
           style: TextStyle(
             color: Colors.white,
-            fontSize: 30,
+            fontSize: 32,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.6,
           ),
@@ -243,7 +240,7 @@ class _SplashScreenState extends State<SplashScreen>
           'ดูแลรถคู่ใจ • ปลอดภัยทุกเส้นทาง',
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.88),
-            fontSize: 13,
+            fontSize: 13.5,
             fontWeight: FontWeight.w500,
             letterSpacing: 0.3,
           ),
@@ -252,22 +249,15 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 
-  /// แถบโลโก้แนวนอนกะทัดรัดเมื่อแป้นพิมพ์เด้งขึ้น (ไม่ชนการ์ดและไม่กินพื้นที่แนวตั้ง)
+  /// แถบโลโก้แนวนอนกะทัดรัดแบบไร้กรอบเมื่อแป้นพิมพ์เด้งขึ้น
   Widget _buildCompactKeyboardHeader() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Image.asset(
-            'assets/SVG_light_logo.png',
-            width: 44,
-            fit: BoxFit.contain,
-          ),
+        Image.asset(
+          'assets/SVG_light_logo.png',
+          width: 48,
+          fit: BoxFit.contain,
         ),
         const SizedBox(width: 12),
         const Column(

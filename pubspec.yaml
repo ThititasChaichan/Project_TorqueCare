@@ -1,5 +1,5 @@
 name: moto
-description: "A new Flutter project."
+description: "TorqueCare - ระบบจัดการและแจ้งเตือนการดูแลรถจักรยานยนต์"
 
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
@@ -18,17 +18,13 @@ dependencies:
   flutter_local_notifications: ^21.0.0
   timezone: ^0.11.0
   firebase_core: ^3.15.2
-  cloud_firestore: ^5.0.0  
-  firebase_database: ^11.0.0 
-  flutterfire_cli: ^1.3.1
+  cloud_firestore: ^5.0.0
   firebase_auth: ^5.7.0
   google_sign_in: ^6.1.0
   flutter_line_sdk: ^2.6.1
-  go_router: ^16.2.1
   image_picker: ^1.2.0
   firebase_storage: ^12.0.1
   permission_handler: ^11.0.0
-  material_symbols_icons: ^4.2873.0
   shared_preferences: ^2.2.3
   flutter_launcher_icons: ^0.13.1
   http: ^1.6.0
@@ -69,6 +65,7 @@ flutter:
     - assets/moto_logo/yamaha.svg
     - assets/moto_logo/suzuki.svg
     - assets/moto_logo/honda.svg
+    - assets/moto_logo/kawasaki.svg
     - .env
 
     # - images/a_dot_ham.jpeg

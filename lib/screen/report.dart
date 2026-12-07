@@ -24,6 +24,7 @@ class ReportScreen extends StatefulWidget {
 class _ReportScreenState extends State<ReportScreen> {
   List<Map<String, dynamic>> _historyList = [];
   List<Map<String, dynamic>> _activeReminders = [];
+  List<_MotoCostComparisonItem> _multiMotoComparison = [];
   bool _isLoading = true;
   String? _lastMotoId;
   int _lastDataVersion = -1;
@@ -53,6 +54,10 @@ class _ReportScreenState extends State<ReportScreen> {
   // สำหรับแท็บ 2: ปีหลัก A และปีเปรียบเทียบ B
   int _yearA = DateTime.now().year;
   int _yearB = DateTime.now().year - 1;
+
+  // สำหรับกราฟการเติบโตของเลขไมล์: 0 = 6 เดือน, 1 = 1 ปี, 2 = ทั้งหมด
+  int _mileageRange = 2;
+  int? _selectedMileageIdx;
 
   static const List<String> _thaiMonthsShort = [
     '',
@@ -85,32 +90,6 @@ class _ReportScreenState extends State<ReportScreen> {
     'พฤศจิกายน',
     'ธันวาคม',
   ];
-
-  static const Map<String, List<String>> _legacyNotificationStructure = {
-    'เอกสาร': [
-      'พ.ร.บ.',
-      'ภาษีประจำปี',
-      'ใบขับขี่',
-      'ตรวจสภาพรถ',
-      'ประกันภัย',
-    ],
-    'บริการ': [
-      'ถ่ายน้ำมันเครื่อง',
-      'เปลี่ยนยาง',
-      'เปลี่ยนผ้าเบรก',
-      'เช็คระยะ',
-      'น้ำมันเบรก',
-      'หัวเทียน',
-      'เปลี่ยนอะไหล่เครื่อง',
-      'ล้อ',
-      'โช้คอัพ',
-      'เกียร์',
-      'แบต',
-      'น้ำมันเครื่อง',
-      'ผ้าเบรก',
-      'แบตเตอรี่',
-    ],
-  };
 
   static const Map<String, PartCategory> _partIdToCategory = {
     'OIL_ENGINE': PartCategory.fluids,
@@ -231,6 +210,7 @@ class _ReportScreenState extends State<ReportScreen> {
         _isLoading = true;
         _historyList = [];
         _activeReminders = [];
+        _selectedMileageIdx = null;
       });
     }
 
@@ -244,56 +224,30 @@ class _ReportScreenState extends State<ReportScreen> {
     try {
       // 0. ดึงสถานะผูกบัญชี LINE ของผู้ใช้ควบคู่กัน
       final userDocFuture = userRef.get();
+      final allMotosSnapFuture = userRef.collection('motos').get();
       final userHistoryFuture = userRef.collection('history').get();
       final motoHistoryFuture = (motoId != null && motoId.isNotEmpty)
           ? userRef.collection('motos').doc(motoId).collection('history').get()
           : null;
       final flatRemindersFuture = (motoId != null && motoId.isNotEmpty)
-          ? ReminderHelper.fetchMotoReminders(uid: uid, motoId: motoId)
+          ? ReminderHelper.fetchMotoReminders(
+              uid: uid,
+              motoId: motoId,
+              motoData: moto,
+            )
           : Future.value(<Map<String, dynamic>>[]);
-
-      // เตรียมดึง notifications เดิม (เฉพาะรถคันที่เลือก + ใบขับขี่ผู้ขับขี่)
-      final List<Future<QuerySnapshot<Map<String, dynamic>>>> legacyTasks = [];
-      final List<Map<String, String>> legacyMeta = [];
-
-      for (final entry in _legacyNotificationStructure.entries) {
-        final category = entry.key;
-        for (final type in entry.value) {
-          if (category == 'เอกสาร' && type == 'ใบขับขี่') {
-            legacyTasks.add(
-              userRef
-                  .collection('notifications')
-                  .doc(category)
-                  .collection(type)
-                  .get(),
-            );
-            legacyMeta.add({'category': category, 'type': type, 'motoId': ''});
-          } else if (motoId != null && motoId.isNotEmpty) {
-            legacyTasks.add(
-              userRef
-                  .collection('motos')
-                  .doc(motoId)
-                  .collection('notifications')
-                  .doc(category)
-                  .collection(type)
-                  .get(),
-            );
-            legacyMeta.add({
-              'category': category,
-              'type': type,
-              'motoId': motoId,
-            });
-          }
-        }
-      }
+      final driverLicenseFuture = ReminderHelper.fetchDriverLicenseReminders(
+        uid: uid,
+      );
 
       final userDoc = await userDocFuture;
+      final allMotosSnap = await allMotosSnapFuture;
       final userHistorySnap = await userHistoryFuture;
       final motoHistorySnap = motoHistoryFuture != null
           ? await motoHistoryFuture
           : null;
       final flatReminders = await flatRemindersFuture;
-      final legacySnaps = await Future.wait(legacyTasks);
+      final driverReminders = await driverLicenseFuture;
 
       if (!mounted || seq != _fetchSeq) return;
 
@@ -336,20 +290,80 @@ class _ReportScreenState extends State<ReportScreen> {
       });
 
       // 3. รวมรายการแจ้งเตือนสำหรับพยากรณ์งบและดัชนีวินัยการดูแล
-      for (int i = 0; i < legacySnaps.length; i++) {
-        final snap = legacySnaps[i];
-        final meta = legacyMeta[i];
-        for (final doc in snap.docs) {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['docId'] = doc.id;
-          data['type'] = meta['type'];
-          data['category'] = meta['category'];
-          data['motoId'] = meta['motoId'] ?? '';
-          tempReminders.add(data);
-        }
-      }
+      tempReminders.addAll(driverReminders);
       tempReminders.addAll(flatReminders);
       tempReminders = ReminderHelper.deduplicateReminders(tempReminders);
+
+      // 4. สรุปเปรียบเทียบค่าใช้จ่ายของรถแต่ละคันในบัญชีเดียวกัน
+      final List<_MotoCostComparisonItem> tempMultiMoto = [];
+      if (allMotosSnap.docs.isNotEmpty) {
+        final otherHistFutures = allMotosSnap.docs.map((mDoc) async {
+          if (mDoc.id == motoId && motoHistorySnap != null) {
+            return MapEntry(mDoc, motoHistorySnap.docs);
+          }
+          final snap = await mDoc.reference.collection('history').get();
+          return MapEntry(mDoc, snap.docs);
+        });
+        final allHistEntries = await Future.wait(otherHistFutures);
+
+        for (final entry in allHistEntries) {
+          final mDoc = entry.key;
+          final mData = mDoc.data();
+          final mId = mDoc.id;
+          final brand = (mData['brand'] ?? '').toString().trim();
+          final model = (mData['model'] ?? '').toString().trim();
+          final plate = formatPlateWithProvince(
+            mData['plate'],
+            mData['plateProvince'],
+          );
+          final label = [brand, model].where((s) => s.isNotEmpty).join(' ');
+
+          double serviceSum = 0;
+          double fuelSum = 0;
+          double docSum = 0;
+          int itemCount = 0;
+
+          void accumulateDoc(Map<String, dynamic> h) {
+            final c = _getItemCost(h);
+            itemCount++;
+            if (_isFuelItem(h)) {
+              fuelSum += c;
+            } else if (_isDocItem(h)) {
+              docSum += c;
+            } else {
+              serviceSum += c;
+            }
+          }
+
+          for (final hDoc in entry.value) {
+            accumulateDoc(hDoc.data());
+          }
+          for (final uDoc in userHistorySnap.docs) {
+            final uData = uDoc.data();
+            if ((uData['motoId'] ?? '').toString() == mId) {
+              accumulateDoc(uData);
+            }
+          }
+
+          final curOdo = _getCurrentOdometer(mData);
+          final initOdo = _parseKm(mData['initialDistance']) ?? 0;
+          final int drivenKm = curOdo > initOdo ? (curOdo - initOdo) : 0;
+
+          tempMultiMoto.add(
+            _MotoCostComparisonItem(
+              motoId: mId,
+              title: label.isNotEmpty ? label : 'รถจักรยานยนต์',
+              plateText: plate,
+              serviceCost: serviceSum,
+              fuelCost: fuelSum,
+              docCost: docSum,
+              recordCount: itemCount,
+              drivenKm: drivenKm,
+            ),
+          );
+        }
+        tempMultiMoto.sort((a, b) => b.totalCost.compareTo(a.totalCost));
+      }
 
       if (mounted && seq == _fetchSeq) {
         setState(() {
@@ -357,6 +371,7 @@ class _ReportScreenState extends State<ReportScreen> {
           _lineUserId = lineId;
           _historyList = tempHistory;
           _activeReminders = tempReminders;
+          _multiMotoComparison = tempMultiMoto;
           _isLoading = false;
         });
       }
@@ -430,9 +445,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
   /// คำนวณอัตราสิ้นเปลืองเฉลี่ย (กม./ลิตร) จากรายการเติมน้ำมันที่มีเลขไมล์และจำนวนลิตร
   double? _calculateAverageKmPerLiter(List<Map<String, dynamic>> items) {
-    final fuelLogs = items
-        .where((it) => _isFuelItem(it))
-        .toList()
+    final fuelLogs = items.where((it) => _isFuelItem(it)).toList()
       ..sort((a, b) {
         final tA = _extractTimestamp(a);
         final tB = _extractTimestamp(b);
@@ -446,7 +459,9 @@ class _ReportScreenState extends State<ReportScreen> {
 
     // กรณีมีบันทึกเติมน้ำมันตั้งแต่ 2 ครั้งขึ้นไปที่มีเลขไมล์และลิตรครบ -> ใช้ระยะทางจริงหารลิตรที่เติมเพิ่ม
     final validTankLogs = fuelLogs
-        .where((it) => _extractMileage(it) != null && _extractLiters(it) != null)
+        .where(
+          (it) => _extractMileage(it) != null && _extractLiters(it) != null,
+        )
         .toList();
     if (validTankLogs.length >= 2) {
       final firstKm = _extractMileage(validTankLogs.first)!;
@@ -469,7 +484,11 @@ class _ReportScreenState extends State<ReportScreen> {
       final delta = (it['distance_delta'] as num?)?.toDouble();
       final liters = _extractLiters(it);
       final full = it['is_full_tank'] != false;
-      if (full && delta != null && delta >= 10 && liters != null && liters > 0) {
+      if (full &&
+          delta != null &&
+          delta >= 10 &&
+          liters != null &&
+          liters > 0) {
         sumDeltaKm += delta;
         sumLiters += liters;
       }
@@ -684,20 +703,21 @@ class _ReportScreenState extends State<ReportScreen> {
     }
 
     if (total <= 0) return const [];
-    final list = map.values
-        .map(
-          (b) => _DonutSlice(
-            key: b.key,
-            label: b.label,
-            icon: b.icon,
-            color: b.color,
-            cost: b.cost,
-            count: b.count,
-            percent: (b.cost / total) * 100,
-          ),
-        )
-        .toList()
-      ..sort((a, b) => b.cost.compareTo(a.cost));
+    final list =
+        map.values
+            .map(
+              (b) => _DonutSlice(
+                key: b.key,
+                label: b.label,
+                icon: b.icon,
+                color: b.color,
+                cost: b.cost,
+                count: b.count,
+                percent: (b.cost / total) * 100,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.cost.compareTo(a.cost));
     return list;
   }
 
@@ -827,23 +847,26 @@ class _ReportScreenState extends State<ReportScreen> {
 
       if (!isWithinForecastWindow) continue;
 
-      // ประเมินงบประมาณของรายการนี้
+      // ประเมินงบประมาณของรายการนี้ (รองรับกรณีผู้ใช้ระบุ 0 บาทเองโดยไม่ถูกค่าพยากรณ์ทับ)
       double estCost = 0.0;
       bool isExactUserPrice = false;
+      final bool isExplicitCustomPrice = rem['is_custom_price'] == true;
       final dynamic savedPrice =
           rem['price'] ?? rem['cost'] ?? rem['estimated_price'];
-      if (savedPrice is num && savedPrice > 0) {
+      if (savedPrice is num &&
+          (savedPrice > 0 || (isExplicitCustomPrice && savedPrice >= 0))) {
         estCost = savedPrice.toDouble();
         isExactUserPrice = true;
       } else if (savedPrice is String) {
         final parsed = double.tryParse(savedPrice.replaceAll(',', ''));
-        if (parsed != null && parsed > 0) {
+        if (parsed != null &&
+            (parsed > 0 || (isExplicitCustomPrice && parsed >= 0))) {
           estCost = parsed;
           isExactUserPrice = true;
         }
       }
 
-      if (estCost <= 0) {
+      if (!isExactUserPrice && estCost <= 0) {
         final matchedPart = ReminderHelper.findMatchingPart(
           profile,
           partId: partId,
@@ -858,7 +881,9 @@ class _ReportScreenState extends State<ReportScreen> {
               : ReminderHelper.legacyTypeToPartId[type];
           estCost =
               _defaultFallbackEstimateByType[type] ??
-              (normId != null ? _defaultFallbackEstimateByType[normId] : null) ??
+              (normId != null
+                  ? _defaultFallbackEstimateByType[normId]
+                  : null) ??
               0.0;
         }
       }
@@ -927,8 +952,742 @@ class _ReportScreenState extends State<ReportScreen> {
     return NumberFormat('#,##0').format(value);
   }
 
+  String _formatCompactKm(double value) {
+    if (value >= 10000) {
+      final k = value / 1000.0;
+      return k == k.roundToDouble()
+          ? '${k.toInt()}k'
+          : '${k.toStringAsFixed(1)}k';
+    }
+    return NumberFormat('#,##0').format(value.round());
+  }
+
+  DateTime? _parseAnyDate(dynamic raw) {
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is String) return DateTime.tryParse(raw);
+    return null;
+  }
+
   // ===========================================================================
-  // ระบบส่งออกรายงานผล (CSV / PNG / LINE Flex / ข้อความสรุป)
+  // กราฟการเติบโตของเลขไมล์สะสม (Cumulative Odometer Growth Chart)
+  // ===========================================================================
+
+  int? _parseKm(dynamic raw) {
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.replaceAll(',', '').trim());
+    return null;
+  }
+
+  /// เก็บเฉพาะลำดับจุดที่เลขไมล์ไม่ลดลงที่ยาวที่สุด (Longest Non-Decreasing Subsequence)
+  /// ตัดจุดที่พิมพ์ผิด/บันทึกย้อนหลังที่ทำให้เส้นกราฟตกลงออกไป เพราะเลขไมล์จริงไม่มีทางลดลง
+  List<_MileagePoint> _longestNonDecreasing(List<_MileagePoint> pts) {
+    if (pts.length <= 1) return pts;
+    final List<int> tailIdx = [];
+    final List<int> prev = List.filled(pts.length, -1);
+    for (int i = 0; i < pts.length; i++) {
+      final int km = pts[i].km;
+      // หาตำแหน่งแรกที่ค่ามากกว่า km (upper bound) เพื่อรองรับค่าเท่ากัน
+      int lo = 0, hi = tailIdx.length;
+      while (lo < hi) {
+        final int mid = (lo + hi) >> 1;
+        if (pts[tailIdx[mid]].km <= km) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo > 0) prev[i] = tailIdx[lo - 1];
+      if (lo == tailIdx.length) {
+        tailIdx.add(i);
+      } else {
+        tailIdx[lo] = i;
+      }
+    }
+    final List<_MileagePoint> result = [];
+    int k = tailIdx.last;
+    while (k != -1) {
+      result.add(pts[k]);
+      k = prev[k];
+    }
+    return result.reversed.toList();
+  }
+
+  List<_MileagePoint> _collectMileagePoints(Map<String, dynamic>? moto) {
+    final List<_MileagePoint> rawPoints = [];
+
+    // 2. ประวัติการอัปเดตเลขไมล์โดยตรงจากหน้าหลัก (mileageLogs)
+    final logsRaw = moto?['mileageLogs'];
+    if (logsRaw is List) {
+      for (final entry in logsRaw) {
+        if (entry is Map) {
+          final kmRaw = entry['km'];
+          final int km = kmRaw is num
+              ? kmRaw.toInt()
+              : (int.tryParse(kmRaw?.toString() ?? '') ?? 0);
+          final dt = _parseAnyDate(entry['at']);
+          if (km > 0 && dt != null) {
+            rawPoints.add(
+              _MileagePoint(
+                date: dt,
+                km: km,
+                label: (entry['label'] ?? 'อัปเดตเลขไมล์').toString(),
+                priority: 2,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    // 3. ประวัติการเติมน้ำมัน ซ่อมบำรุง และเอกสารที่มีเลขไมล์กำกับ
+    for (final it in _historyList) {
+      final km = _extractMileage(it);
+      final dt = _extractTimestamp(it);
+      if (km != null && km > 0 && dt != null) {
+        final String label = _isFuelItem(it)
+            ? 'เติมน้ำมัน'
+            : (it['type'] ?? it['title'] ?? 'บันทึกดูแลรถ').toString().trim();
+        rawPoints.add(
+          _MileagePoint(
+            date: dt,
+            km: km,
+            label: label.isEmpty ? 'บันทึกดูแลรถ' : label,
+            priority: 3,
+          ),
+        );
+      }
+    }
+
+    final int currentOdo = _getCurrentOdometer(moto);
+
+    // เลขไมล์ความจริงไม่มีทางเกินไมล์ปัจจุบัน ตัดค่าที่พิมพ์เกินออกก่อน
+    if (currentOdo > 0) {
+      rawPoints.removeWhere((p) => p.km > currentOdo);
+    }
+    rawPoints.sort((a, b) {
+      final c = a.date.compareTo(b.date);
+      return c != 0 ? c : a.km.compareTo(b.km);
+    });
+
+    // 1. จุดตั้งต้น: เลขไมล์ตอนเพิ่มรถเข้าระบบ (initialDistance) เป็นฐานของกราฟเสมอ
+    final int? initDist = _parseKm(moto?['initialDistance']);
+    final DateTime? createdAt = _parseAnyDate(moto?['createdAt']);
+    _MileagePoint? baseline;
+    if (initDist != null && initDist >= 0) {
+      // จุดประวัติที่บันทึกหลังเพิ่มรถแต่ไมล์ต่ำกว่าไมล์ตั้งต้น = ข้อมูลผิดพลาด
+      if (createdAt != null) {
+        rawPoints.removeWhere(
+          (p) => !p.date.isBefore(createdAt) && p.km < initDist,
+        );
+      }
+      final DateTime baseDate =
+          createdAt ??
+          (rawPoints.isNotEmpty ? rawPoints.first.date : DateTime.now());
+      if (createdAt != null) {
+        // ประวัติย้อนหลังก่อนวันเพิ่มรถ ต้องมีไมล์ไม่เกินไมล์ตั้งต้น
+        rawPoints.removeWhere(
+          (p) => p.date.isBefore(createdAt) && p.km > initDist,
+        );
+      } else {
+        // ไม่รู้วันเพิ่มรถ: ใช้ไมล์ตั้งต้นเป็นจุดแรกสุด ตัดค่าที่ต่ำกว่าออก
+        rawPoints.removeWhere((p) => p.km < initDist);
+      }
+      baseline = _MileagePoint(
+        date: DateTime(baseDate.year, baseDate.month, baseDate.day),
+        km: initDist,
+        label: 'เลขไมล์ตั้งต้น (เพิ่มรถเข้าระบบ)',
+        priority: 9,
+      );
+    }
+
+    if (rawPoints.isEmpty && baseline == null && currentOdo <= 0) {
+      return const [];
+    }
+
+    // รวมจุดที่อยู่วันเดียวกันให้เหลือค่าไมล์สูงสุดของวันนั้น
+    final Map<String, _MileagePoint> byDay = {};
+    for (final p in rawPoints) {
+      final dayKey =
+          '${p.date.year}-${p.date.month.toString().padLeft(2, '0')}-${p.date.day.toString().padLeft(2, '0')}';
+      final existing = byDay[dayKey];
+      if (existing == null ||
+          p.km > existing.km ||
+          (p.km == existing.km && p.priority > existing.priority)) {
+        byDay[dayKey] = _MileagePoint(
+          date: DateTime(p.date.year, p.date.month, p.date.day),
+          km: p.km,
+          label: p.label,
+          priority: p.priority,
+        );
+      }
+    }
+
+    final daySorted = byDay.values.toList()
+      ..sort((a, b) {
+        final c = a.date.compareTo(b.date);
+        return c != 0 ? c : a.km.compareTo(b.km);
+      });
+
+    // บังคับให้เส้นไมล์เติบโตขึ้นเรื่อยๆ (ไม่มีจุดตกลง) และยึดจุดไมล์ตั้งต้นไว้เสมอ
+    final List<_MileagePoint> allSorted;
+    if (baseline != null) {
+      final b = baseline;
+      final before = daySorted.where((p) => p.date.isBefore(b.date)).toList();
+      final after = daySorted
+          .where((p) => !p.date.isBefore(b.date) && p.km > b.km)
+          .toList();
+      allSorted = [
+        ..._longestNonDecreasing(before),
+        b,
+        ..._longestNonDecreasing(after),
+      ];
+    } else {
+      allSorted = _longestNonDecreasing(daySorted);
+    }
+
+    // จุดสุดท้าย = เลขไมล์ปัจจุบันของรถ (เพิ่มเมื่อสูงกว่าจุดล่าสุดที่มีอยู่)
+    if (currentOdo > 0 &&
+        (allSorted.isEmpty || currentOdo > allSorted.last.km)) {
+      final DateTime today = DateTime.now();
+      DateTime curDate = _parseAnyDate(moto?['updatedAt']) ?? today;
+      if (allSorted.isNotEmpty && !curDate.isAfter(allSorted.last.date)) {
+        curDate = today.isAfter(allSorted.last.date)
+            ? today
+            : allSorted.last.date.add(const Duration(days: 1));
+      }
+      allSorted.add(
+        _MileagePoint(
+          date: DateTime(curDate.year, curDate.month, curDate.day),
+          km: currentOdo,
+          label: 'เลขไมล์ปัจจุบัน',
+          priority: 1,
+        ),
+      );
+    }
+    if (allSorted.isEmpty) return const [];
+
+    // กรองตามช่วงเวลา (6 เดือน / 1 ปี / ทั้งหมด) โดยคงจุดก่อนช่วงไว้ 1 จุดเป็นฐานเส้นต่อเนื่อง
+    List<_MileagePoint> scoped;
+    if (_mileageRange == 2 || allSorted.length <= 2) {
+      scoped = allSorted;
+    } else {
+      final now = DateTime.now();
+      final cutoff = _mileageRange == 0
+          ? DateTime(now.year, now.month - 6, now.day)
+          : DateTime(now.year - 1, now.month, now.day);
+      final inWindow = allSorted
+          .where((p) => !p.date.isBefore(cutoff))
+          .toList();
+      final beforeWindow = allSorted
+          .where((p) => p.date.isBefore(cutoff))
+          .toList();
+      final candidate = [
+        if (beforeWindow.isNotEmpty) beforeWindow.last,
+        ...inWindow,
+      ];
+      scoped = candidate.length >= 2 ? candidate : allSorted;
+    }
+
+    // หากมีจุดถี่มาก ให้ยุบเป็นรายเดือนโดยคงจุดแรกสุดและจุดล่าสุดไว้
+    if (scoped.length > 40) {
+      final Map<String, _MileagePoint> byMonth = {};
+      for (int i = 1; i < scoped.length - 1; i++) {
+        final p = scoped[i];
+        final mKey =
+            '${p.date.year}-${p.date.month.toString().padLeft(2, '0')}';
+        final prev = byMonth[mKey];
+        if (prev == null || p.km >= prev.km) {
+          byMonth[mKey] = p;
+        }
+      }
+      final middle = byMonth.values.toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+      scoped = [scoped.first, ...middle, scoped.last];
+    }
+
+    return scoped;
+  }
+
+  String _formatShortThaiDayMonth(DateTime d) {
+    final yr = (d.year + 543) % 100;
+    return '${d.day} ${_thaiMonthsShort[d.month]} $yr';
+  }
+
+  Widget _buildMileageGrowthCard(AppColors colors, Map<String, dynamic>? moto) {
+    final points = _collectMileagePoints(moto);
+    if (points.isEmpty) return const SizedBox.shrink();
+
+    final fmt = NumberFormat('#,###');
+    final int effectiveIdx =
+        (_selectedMileageIdx != null &&
+            _selectedMileageIdx! >= 0 &&
+            _selectedMileageIdx! < points.length)
+        ? _selectedMileageIdx!
+        : points.length - 1;
+
+    final firstPt = points.first;
+    final lastPt = points.last;
+    final int growthKm = math.max(0, lastPt.km - firstPt.km);
+    final int spanDays = math.max(
+      1,
+      lastPt.date.difference(firstPt.date).inDays,
+    );
+    final double kmPerDay = points.length >= 2 ? growthKm / spanDays : 0.0;
+    final double kmPerMonth = kmPerDay * 30.0;
+
+    Widget buildRangePill(int index, String text) {
+      final selected = _mileageRange == index;
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          if (_mileageRange == index) return;
+          setState(() {
+            _mileageRange = index;
+            _selectedMileageIdx = null;
+          });
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: selected
+                ? colors.primary
+                : Colors.grey.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+              color: selected ? Colors.white : colors.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // คำนวณขอบเขตแกน Y เพื่อให้เห็นความชันการเติบโตชัดเจน
+    int minKm = points.first.km;
+    int maxKm = points.first.km;
+    for (final p in points) {
+      if (p.km < minKm) minKm = p.km;
+      if (p.km > maxKm) maxKm = p.km;
+    }
+    final int rawSpread = math.max(100, maxKm - minKm);
+    final double padY = rawSpread * 0.16;
+    final double chartMinY = math.max(0.0, minKm - padY);
+    final double chartMaxY = maxKm + padY;
+    final double chartMidY = (chartMinY + chartMaxY) / 2.0;
+
+    final selectedPt = points[effectiveIdx];
+    final int? deltaFromPrev = effectiveIdx > 0
+        ? selectedPt.km - points[effectiveIdx - 1].km
+        : null;
+
+    // ตำแหน่งแกน X ตามเวลาจริง (ช่วงที่ขี่นานกว่า = ระยะห่างมากกว่า) ความชันของเส้นจึงสะท้อนอัตราการขี่จริง
+    final int totalSpanMs = math.max(
+      1,
+      lastPt.date.millisecondsSinceEpoch - firstPt.date.millisecondsSinceEpoch,
+    );
+    final List<double> xFractions = points.length < 2
+        ? const [0.0]
+        : points
+              .map(
+                (p) =>
+                    ((p.date.millisecondsSinceEpoch -
+                                firstPt.date.millisecondsSinceEpoch) /
+                            totalSpanMs)
+                        .clamp(0.0, 1.0),
+              )
+              .toList();
+    final DateTime midDate = DateTime.fromMillisecondsSinceEpoch(
+      firstPt.date.millisecondsSinceEpoch + totalSpanMs ~/ 2,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.14)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ส่วนหัว + ตัวเลือกช่วงเวลา (6 ด. / 1 ปี / ทั้งหมด)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(
+                      Icons.trending_up_rounded,
+                      size: 18,
+                      color: colors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Text(
+                    'กราฟการเติบโตของเลขไมล์',
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.bold,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              if (points.length >= 2)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    buildRangePill(0, '6 ด.'),
+                    const SizedBox(width: 4),
+                    buildRangePill(1, '1 ปี'),
+                    const SizedBox(width: 4),
+                    buildRangePill(2, 'ทั้งหมด'),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          if (points.length < 2)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.withValues(alpha: 0.15)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.timeline_rounded, size: 18, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'เลขไมล์ตั้งต้น ${fmt.format(firstPt.km)} กม. (${_formatShortThaiDayMonth(firstPt.date)}) — เมื่อมีการบันทึกเลขไมล์เพิ่มตอนเติมน้ำมัน ซ่อมบำรุง หรืออัปเดตไมล์ ระบบจะวาดเส้นแนวโน้มการเติบโตให้อัตโนมัติ',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            // แถบสรุประยะทางที่เพิ่มขึ้น & อัตราขี่เฉลี่ย
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.withValues(alpha: 0.14)),
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ระยะทางสะสมที่เพิ่มขึ้น',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '+${fmt.format(growthKm)} กม.',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.bold,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${fmt.format(firstPt.km)} → ${fmt.format(lastPt.km)} กม.',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    VerticalDivider(
+                      width: 18,
+                      thickness: 1,
+                      color: Colors.grey.withValues(alpha: 0.2),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'อัตราการขับขี่เฉลี่ย',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '~${kmPerDay >= 10 ? kmPerDay.toStringAsFixed(0) : kmPerDay.toStringAsFixed(1)} กม./วัน',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.bold,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            'ประมาณ ${fmt.format(kmPerMonth.round())} กม./เดือน',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // พื้นที่กราฟเส้นพร้อมไล่เฉดสี (แตะหรือลากนิ้วดูแต่ละจุดได้)
+            SizedBox(
+              height: 165,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 40,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 22),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _formatCompactKm(chartMaxY),
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _formatCompactKm(chartMidY),
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _formatCompactKm(chartMinY),
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        const double xLabelHeight = 22.0;
+                        final double plotWidth = constraints.maxWidth;
+                        final double plotHeight = math.max(
+                          40.0,
+                          constraints.maxHeight - xLabelHeight,
+                        );
+
+                        void selectNearest(double localDx) {
+                          if (points.length < 2 || plotWidth <= 0) return;
+                          const double hPad = 8.0;
+                          final double usableW = math.max(
+                            1.0,
+                            plotWidth - hPad * 2,
+                          );
+                          final double ratio = ((localDx - hPad) / usableW)
+                              .clamp(0.0, 1.0);
+                          int idx = 0;
+                          double best = double.infinity;
+                          for (int i = 0; i < xFractions.length; i++) {
+                            final double d = (xFractions[i] - ratio).abs();
+                            if (d < best) {
+                              best = d;
+                              idx = i;
+                            }
+                          }
+                          if (_selectedMileageIdx != idx) {
+                            setState(() => _selectedMileageIdx = idx);
+                          }
+                        }
+
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: (d) => selectNearest(d.localPosition.dx),
+                          onHorizontalDragUpdate: (d) =>
+                              selectNearest(d.localPosition.dx),
+                          child: Column(
+                            children: [
+                              SizedBox(
+                                width: plotWidth,
+                                height: plotHeight,
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: Size(plotWidth, plotHeight),
+                                    painter: _MileageGrowthChartPainter(
+                                      points: points,
+                                      xFractions: xFractions,
+                                      minY: chartMinY,
+                                      maxY: chartMaxY,
+                                      lineColor: colors.primary,
+                                      selectedIdx: effectiveIdx,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                height: xLabelHeight,
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _formatShortThaiDayMonth(firstPt.date),
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    if (points.length >= 3)
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          _formatShortThaiDayMonth(midDate),
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            color: colors.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _formatShortThaiDayMonth(lastPt.date),
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+
+            // แถบแสดงรายละเอียดจุดที่กำลังแตะเลือก (หรือจุดล่าสุด)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${_formatShortThaiDayMonth(selectedPt.date)} • ${selectedPt.label}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '${fmt.format(selectedPt.km)} กม.${deltaFromPrev != null && deltaFromPrev != 0 ? ' (${deltaFromPrev > 0 ? '+' : ''}${fmt.format(deltaFromPrev)} กม.)' : ''}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: colors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // ระบบส่งออกรายงานผล (จุดเดียว ไม่ซ้ำซ้อน)
   // ===========================================================================
 
   void _openExportSheet({
@@ -937,10 +1696,9 @@ class _ReportScreenState extends State<ReportScreen> {
     required _ForecastSummary forecast,
     ReportExportScope? forceScope,
   }) {
-    final defaultScope = forceScope ??
-        (_activeTab == 0
-            ? ReportExportScope.month
-            : ReportExportScope.year);
+    final defaultScope =
+        forceScope ??
+        (_activeTab == 0 ? ReportExportScope.month : ReportExportScope.year);
     final targetYear = _activeTab == 1
         ? _selectedYearForMonthly
         : (_activeTab == 2 ? _yearA : _selectedMonth.year);
@@ -965,157 +1723,6 @@ class _ReportScreenState extends State<ReportScreen> {
           .toList(),
       isLineLinked: _isLineLinked,
       lineUserId: _lineUserId,
-    );
-  }
-
-  Widget _buildExportReportSectionCard(
-    AppColors colors,
-    Map<String, dynamic>? moto,
-    _ForecastSummary forecast,
-  ) {
-    final scopeSubtitle = _activeTab == 0
-        ? 'พร้อมส่งออกข้อมูลเดือน${_thaiMonthsFull[_selectedMonth.month]} ${_selectedMonth.year + 543} รายปี หรือสะสมทั้งหมด'
-        : 'เลือกรูปแบบไฟล์ตาราง รูปภาพสรุป หรือส่งการ์ดเข้าแชท LINE';
-
-    Widget buildFormatTag(IconData icon, String label, Color color) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.16)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  Icons.file_download_outlined,
-                  color: colors.primary,
-                  size: 21,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'ส่งออกรายงานผล',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      scopeSubtitle,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              buildFormatTag(
-                Icons.table_chart_outlined,
-                'ไฟล์ CSV (Excel)',
-                const Color(0xFF0284C7),
-              ),
-              buildFormatTag(
-                Icons.image_outlined,
-                'รูปภาพสรุป PNG',
-                const Color(0xFF7C3AED),
-              ),
-              buildFormatTag(
-                Icons.send_rounded,
-                'การ์ด LINE',
-                const Color(0xFF06C755),
-              ),
-              buildFormatTag(
-                Icons.copy_rounded,
-                'ข้อความสรุป',
-                const Color(0xFF475569),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: () => _openExportSheet(
-                colors: colors,
-                moto: moto,
-                forecast: forecast,
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: colors.primary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.ios_share_rounded, size: 17),
-              label: const Text(
-                'เลือกรูปแบบและส่งออกรายงาน',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1197,8 +1804,9 @@ class _ReportScreenState extends State<ReportScreen> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.chevron_right_rounded),
-                              onPressed: () =>
-                                  setDialogState(() => pickerYear++),
+                              onPressed: pickerYear >= DateTime.now().year
+                                  ? null
+                                  : () => setDialogState(() => pickerYear++),
                             ),
                           ],
                         ),
@@ -1209,78 +1817,91 @@ class _ReportScreenState extends State<ReportScreen> {
                         runSpacing: 8,
                         children: List.generate(12, (index) {
                           final monthNum = index + 1;
+                          final now = DateTime.now();
+                          final isFutureMonth =
+                              pickerYear > now.year ||
+                              (pickerYear == now.year && monthNum > now.month);
                           final isSelected =
                               pickerYear == _selectedMonth.year &&
                               pickerMonth == monthNum;
 
-                          final hasData = _historyList.any((item) {
-                            final d = _extractTimestamp(item);
-                            return d != null &&
-                                d.year == pickerYear &&
-                                d.month == monthNum;
-                          });
+                          final hasData =
+                              !isFutureMonth &&
+                              _historyList.any((item) {
+                                final d = _extractTimestamp(item);
+                                return d != null &&
+                                    d.year == pickerYear &&
+                                    d.month == monthNum;
+                              });
 
                           return InkWell(
                             borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              setState(() {
-                                _selectedMonth = DateTime(
-                                  pickerYear,
-                                  monthNum,
-                                  1,
-                                );
-                              });
-                              Navigator.pop(ctx);
-                            },
-                            child: Container(
-                              width: tileWidth,
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? colors.primary
-                                    : hasData
-                                    ? colors.primary.withValues(alpha: 0.08)
-                                    : colors.background,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
+                            onTap: isFutureMonth
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _selectedMonth = DateTime(
+                                        pickerYear,
+                                        monthNum,
+                                        1,
+                                      );
+                                    });
+                                    Navigator.pop(ctx);
+                                  },
+                            child: Opacity(
+                              opacity: isFutureMonth ? 0.35 : 1.0,
+                              child: Container(
+                                width: tileWidth,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
                                   color: isSelected
                                       ? colors.primary
                                       : hasData
-                                      ? colors.primary.withValues(alpha: 0.3)
-                                      : Colors.grey.shade300,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    _thaiMonthsShort[monthNum],
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: isSelected || hasData
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                      color: isSelected
-                                          ? Colors.white
-                                          : hasData
-                                          ? colors.primary
-                                          : Colors.grey.shade600,
-                                    ),
+                                      ? colors.primary.withValues(alpha: 0.08)
+                                      : colors.background,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? colors.primary
+                                        : hasData
+                                        ? colors.primary.withValues(alpha: 0.3)
+                                        : Colors.grey.shade300,
                                   ),
-                                  if (hasData) ...[
-                                    const SizedBox(height: 3),
-                                    Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _thaiMonthsShort[monthNum],
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: isSelected || hasData
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
                                         color: isSelected
                                             ? Colors.white
-                                            : colors.primary,
-                                        shape: BoxShape.circle,
+                                            : hasData
+                                            ? colors.primary
+                                            : Colors.grey.shade600,
                                       ),
                                     ),
+                                    if (hasData) ...[
+                                      const SizedBox(height: 3),
+                                      Container(
+                                        width: 5,
+                                        height: 5,
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? Colors.white
+                                              : colors.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           );
@@ -1395,9 +2016,24 @@ class _ReportScreenState extends State<ReportScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 1. การ์ดภาพรวมรถ + ดัชนีสุขภาพการดูแล 3 ช่อง
+                    // 1. การ์ดภาพรวมรถ + ดัชนีสุขภาพการดูแล 3 ช่อง (พร้อมปุ่มส่งออกจุดเดียวด้านขวาบน)
                     _buildVehicleExecutiveCard(colors, moto, forecast),
                     const SizedBox(height: 12),
+
+                    // 2. กราฟการเติบโตของเลขไมล์สะสม
+                    if (moto != null) ...[
+                      _buildMileageGrowthCard(colors, moto),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // 2.5 การ์ดเปรียบเทียบค่าใช้จ่ายรถแต่ละคันในบัญชี (แสดงบนหน้าหลักรายงานทันทีเมื่อมีรถตั้งแต่ 2 คัน)
+                    if (_multiMotoComparison.length >= 2) ...[
+                      _buildMultiMotoComparisonCard(
+                        colors,
+                        moto?['id']?.toString(),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
 
                     if (_historyList.isEmpty) ...[
                       AppEmptyStateCard(
@@ -1412,22 +2048,17 @@ class _ReportScreenState extends State<ReportScreen> {
                         _buildUpcomingForecastCard(colors, forecast),
                       ],
                     ] else ...[
-                      // 2. แถบสลับ 3 แท็บหลัก (ในเดือนนี้ | เทียบรายเดือน | เทียบรายปี)
+                      // 3. แถบสลับ 3 แท็บวิเคราะห์ค่าใช้จ่าย (ในเดือนนี้ | เทียบรายเดือน | เทียบรายปี)
                       _buildMainTabSwitcher(colors),
                       const SizedBox(height: 16),
 
-                      // 3. เนื้อหาตามแท็บที่เลือก
+                      // 4. เนื้อหาตามแท็บที่เลือก
                       if (_activeTab == 0)
                         _buildWithinMonthView(colors, moto, forecast)
                       else if (_activeTab == 1)
                         _buildMonthComparisonView(colors)
                       else
                         _buildYearComparisonView(colors, moto),
-
-                      const SizedBox(height: 16),
-
-                      // 4. ส่วนส่งออกรายงานผล (CSV / PNG / LINE / ข้อความสรุป)
-                      _buildExportReportSectionCard(colors, moto, forecast),
                     ],
                   ],
                 ),
@@ -2008,92 +2639,43 @@ class _ReportScreenState extends State<ReportScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.start,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Text(
+                    'สรุปยอดเดือน$monthName $thaiYear',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.end,
                     children: [
                       Text(
-                        'สรุปยอดเดือน$monthName $thaiYear',
+                        '฿${NumberFormat('#,##0').format(totalCost)}',
                         style: TextStyle(
-                          fontSize: 13,
-                          color: colors.textSecondary,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 28,
+                          height: 1.1,
+                          fontWeight: FontWeight.bold,
+                          color: colors.textPrimary,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.end,
-                        children: [
-                          Text(
-                            '฿${NumberFormat('#,##0').format(totalCost)}',
-                            style: TextStyle(
-                              fontSize: 28,
-                              height: 1.1,
-                              fontWeight: FontWeight.bold,
-                              color: colors.textPrimary,
-                            ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '(${monthItems.length} รายการ)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.textSecondary,
                           ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 3),
-                            child: Text(
-                              '(${monthItems.length} รายการ)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ],
-                  ),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _openExportSheet(
-                      colors: colors,
-                      moto: moto,
-                      forecast: forecast,
-                      forceScope: ReportExportScope.month,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: colors.primary.withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.ios_share_rounded,
-                            size: 15,
-                            color: colors.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'ส่งออกสรุป',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                              color: colors.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ],
               ),
@@ -2109,11 +2691,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.analytics_outlined,
-                      size: 13,
-                      color: badgeColor,
-                    ),
+                    Icon(Icons.analytics_outlined, size: 13, color: badgeColor),
                     const SizedBox(width: 5),
                     Flexible(
                       child: Text(
@@ -2773,7 +3351,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'พยากรณ์งบที่ต้องเตรียมเร็วๆ นี้',
+                      'งบประมาณที่ต้องเตรียมเร็วๆ นี้',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
@@ -2918,7 +3496,7 @@ class _ReportScreenState extends State<ReportScreen> {
                     Text(
                       up.estimatedCost > 0
                           ? '${up.isExactUserPrice ? '' : '~'}฿${NumberFormat('#,##0').format(up.estimatedCost)}'
-                          : 'เช็คตามระยะ',
+                          : (up.isExactUserPrice ? 'ฟรี (฿0)' : 'เช็คตามระยะ'),
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.bold,
@@ -2943,6 +3521,10 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 
   Widget _buildMonthNavigatorBar(AppColors colors) {
+    final now = DateTime.now();
+    final isAtCurrentOrFuture =
+        _selectedMonth.year > now.year ||
+        (_selectedMonth.year == now.year && _selectedMonth.month >= now.month);
     final thaiYear = _selectedMonth.year + 543;
     final monthName = _thaiMonthsFull[_selectedMonth.month];
 
@@ -3010,15 +3592,17 @@ class _ReportScreenState extends State<ReportScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.chevron_right_rounded),
-            onPressed: () {
-              setState(() {
-                _selectedMonth = DateTime(
-                  _selectedMonth.year,
-                  _selectedMonth.month + 1,
-                  1,
-                );
-              });
-            },
+            onPressed: isAtCurrentOrFuture
+                ? null
+                : () {
+                    setState(() {
+                      _selectedMonth = DateTime(
+                        _selectedMonth.year,
+                        _selectedMonth.month + 1,
+                        1,
+                      );
+                    });
+                  },
           ),
         ],
       ),
@@ -3051,7 +3635,8 @@ class _ReportScreenState extends State<ReportScreen> {
       final mIdx = d.month - 1;
       final cost = _getItemCost(it);
       yearTotal += cost;
-      monthlyStats[mIdx]['cost'] = (monthlyStats[mIdx]['cost'] as double) + cost;
+      monthlyStats[mIdx]['cost'] =
+          (monthlyStats[mIdx]['cost'] as double) + cost;
       monthlyStats[mIdx]['count'] = (monthlyStats[mIdx]['count'] as int) + 1;
       if (_isFuelItem(it)) {
         monthlyStats[mIdx]['fuelCost'] =
@@ -3127,7 +3712,8 @@ class _ReportScreenState extends State<ReportScreen> {
       deltaBadgeText = 'เท่ากับเดือนก่อน';
       deltaBadgeColor = const Color(0xFF64748B);
     } else if (diffPrev > 0) {
-      deltaBadgeText = '+฿${NumberFormat('#,##0').format(diffPrev)} จากเดือนก่อน';
+      deltaBadgeText =
+          '+฿${NumberFormat('#,##0').format(diffPrev)} จากเดือนก่อน';
       deltaBadgeColor = const Color(0xFFD97706);
     } else {
       deltaBadgeText =
@@ -3466,7 +4052,8 @@ class _ReportScreenState extends State<ReportScreen> {
                                                                         1000,
                                                                       ),
                                                               child: Container(
-                                                                color: isSelected
+                                                                color:
+                                                                    isSelected
                                                                     ? colors
                                                                           .docBadge
                                                                     : colors
@@ -3488,7 +4075,8 @@ class _ReportScreenState extends State<ReportScreen> {
                                                                         1000,
                                                                       ),
                                                               child: Container(
-                                                                color: isSelected
+                                                                color:
+                                                                    isSelected
                                                                     ? colors
                                                                           .serviceBadge
                                                                     : colors
@@ -3510,13 +4098,13 @@ class _ReportScreenState extends State<ReportScreen> {
                                                                         1000,
                                                                       ),
                                                               child: Container(
-                                                                color: isSelected
+                                                                color:
+                                                                    isSelected
                                                                     ? kFuelAccentColor
-                                                                    : kFuelAccentColor
-                                                                          .withValues(
-                                                                            alpha:
-                                                                                0.72,
-                                                                          ),
+                                                                    : kFuelAccentColor.withValues(
+                                                                        alpha:
+                                                                            0.72,
+                                                                      ),
                                                               ),
                                                             ),
                                                         ],
@@ -4296,7 +4884,193 @@ class _ReportScreenState extends State<ReportScreen> {
             ],
           ),
         ),
+        if (_multiMotoComparison.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _buildMultiMotoComparisonCard(colors, moto?['id']?.toString()),
+        ],
       ],
+    );
+  }
+
+  Widget _buildMultiMotoComparisonCard(
+    AppColors colors,
+    String? selectedMotoId,
+  ) {
+    final fmt = NumberFormat('#,##0');
+    final double maxTotal = _multiMotoComparison.fold<double>(
+      1.0,
+      (prev, e) => math.max(prev, e.totalCost),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.14)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  Icons.compare_arrows_rounded,
+                  size: 18,
+                  color: colors.primary,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'เปรียบเทียบค่าใช้จ่ายรถแต่ละคันในบัญชี',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'สรุปยอดสะสมแยกตามงานบริการ น้ำมันเชื้อเพลิง และเอกสาร (${_multiMotoComparison.length} คัน)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ..._multiMotoComparison.map((item) {
+            final bool isCurrent = item.motoId == selectedMotoId;
+            final double ratio = (item.totalCost / maxTotal).clamp(0.0, 1.0);
+            final double? costPerKm =
+                (item.drivenKm >= 50 && item.totalCost > 0)
+                ? (item.totalCost / item.drivenKm)
+                : null;
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isCurrent
+                    ? colors.primary.withValues(alpha: 0.05)
+                    : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isCurrent
+                      ? colors.primary.withValues(alpha: 0.35)
+                      : Colors.grey.shade200,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${item.title} (${item.plateText})${isCurrent ? ' • คันที่เลือก' : ''}',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: isCurrent
+                              ? colors.primary
+                              : colors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        '฿${fmt.format(item.totalCost)}',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: item.totalCost > 0 ? math.max(0.04, ratio) : 0.0,
+                      minHeight: 7,
+                      backgroundColor: Colors.grey.shade200,
+                      color: isCurrent
+                          ? colors.primary
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        'ซ่อมบำรุง ฿${fmt.format(item.serviceCost)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        'น้ำมัน ฿${fmt.format(item.fuelCost)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: kFuelAccentColor,
+                        ),
+                      ),
+                      Text(
+                        'เอกสาร ฿${fmt.format(item.docCost)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      if (costPerKm != null)
+                        Text(
+                          'เฉลี่ย ฿${costPerKm.toStringAsFixed(2)}/กม.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.primary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+          if (_multiMotoComparison.length == 1)
+            Text(
+              'หมายเหตุ: เมื่อคุณเพิ่มรถจักรยานยนต์คันที่ 2 ในบัญชี ระบบจะแสดงกราฟเปรียบเทียบค่าใช้จ่ายระหว่างรถแต่ละคันในส่วนนี้โดยอัตโนมัติ',
+              style: TextStyle(fontSize: 11.5, color: colors.textSecondary),
+            ),
+        ],
+      ),
     );
   }
 
@@ -4363,9 +5137,7 @@ class _ReportScreenState extends State<ReportScreen> {
     accumulate(itemsA, true);
     accumulate(itemsB, false);
 
-    final out = map.values
-        .where((r) => r.costA > 0 || r.costB > 0)
-        .toList()
+    final out = map.values.where((r) => r.costA > 0 || r.costB > 0).toList()
       ..sort((a, b) => b.maxVal.compareTo(a.maxVal));
     return out;
   }
@@ -4439,10 +5211,7 @@ class _ReportScreenState extends State<ReportScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                yearBLabel,
-                style: TextStyle(fontSize: 10.5, color: colorB),
-              ),
+              Text(yearBLabel, style: TextStyle(fontSize: 10.5, color: colorB)),
               const SizedBox(width: 4),
               Flexible(
                 child: FittedBox(
@@ -4698,4 +5467,170 @@ class _DashedHorizontalLinePainter extends CustomPainter {
   bool shouldRepaint(covariant _DashedHorizontalLinePainter oldDelegate) {
     return oldDelegate.color != color;
   }
+}
+
+class _MileagePoint {
+  final DateTime date;
+  final int km;
+  final String label;
+  final int priority;
+
+  const _MileagePoint({
+    required this.date,
+    required this.km,
+    required this.label,
+    required this.priority,
+  });
+}
+
+class _MileageGrowthChartPainter extends CustomPainter {
+  final List<_MileagePoint> points;
+  final List<double> xFractions;
+  final double minY;
+  final double maxY;
+  final Color lineColor;
+  final int selectedIdx;
+
+  const _MileageGrowthChartPainter({
+    required this.points,
+    required this.xFractions,
+    required this.minY,
+    required this.maxY,
+    required this.lineColor,
+    required this.selectedIdx,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double hPad = 8.0;
+    const double topPad = 8.0;
+    const double botPad = 6.0;
+    final double plotW = math.max(1.0, size.width - hPad * 2);
+    final double plotH = math.max(1.0, size.height - topPad - botPad);
+    final double rangeY = math.max(1.0, maxY - minY);
+
+    // เส้นตารางแนวนอน 3 ระดับ
+    final Paint gridPaint = Paint()
+      ..color = const Color(0xFFE2E8F0)
+      ..strokeWidth = 1.0;
+    for (int i = 0; i <= 2; i++) {
+      final double y = topPad + (plotH * (i / 2.0));
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    if (points.length < 2) return;
+
+    final List<Offset> coords = List.generate(points.length, (i) {
+      final double fx = i < xFractions.length
+          ? xFractions[i]
+          : i / (points.length - 1);
+      final double x = hPad + plotW * fx;
+      final double normY = ((points[i].km - minY) / rangeY).clamp(0.0, 1.0);
+      final double y = topPad + plotH * (1.0 - normY);
+      return Offset(x, y);
+    });
+
+    // เส้นตรงเชื่อมทุกจุดตามลำดับเวลา (ไม่ใช้เส้นโค้งที่ทำให้ค่าคลาดเคลื่อน)
+    final Path linePath = Path()..moveTo(coords.first.dx, coords.first.dy);
+    for (int i = 1; i < coords.length; i++) {
+      linePath.lineTo(coords[i].dx, coords[i].dy);
+    }
+
+    // วาดพื้นที่ไล่เฉดสีใต้เส้นกราฟ
+    final Path areaPath = Path.from(linePath)
+      ..lineTo(coords.last.dx, topPad + plotH)
+      ..lineTo(coords.first.dx, topPad + plotH)
+      ..close();
+
+    final Paint areaPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          lineColor.withValues(alpha: 0.22),
+          lineColor.withValues(alpha: 0.02),
+        ],
+      ).createShader(Rect.fromLTWH(0, topPad, size.width, plotH));
+    canvas.drawPath(areaPath, areaPaint);
+
+    // เส้นไกด์แนวตั้งของจุดที่เลือก
+    if (selectedIdx >= 0 && selectedIdx < coords.length) {
+      final Offset sel = coords[selectedIdx];
+      final Paint guidePaint = Paint()
+        ..color = lineColor.withValues(alpha: 0.28)
+        ..strokeWidth = 1.2;
+      canvas.drawLine(
+        Offset(sel.dx, topPad),
+        Offset(sel.dx, topPad + plotH),
+        guidePaint,
+      );
+    }
+
+    // เส้นกราฟหลัก
+    final Paint strokePaint = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(linePath, strokePaint);
+
+    // วาดจุดข้อมูล
+    final Paint whiteFill = Paint()..color = Colors.white;
+    final Paint dotStroke = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0;
+
+    for (int i = 0; i < coords.length; i++) {
+      final Offset c = coords[i];
+      final bool isSel = i == selectedIdx;
+      if (isSel) {
+        canvas.drawCircle(
+          c,
+          7.5,
+          Paint()..color = lineColor.withValues(alpha: 0.18),
+        );
+        canvas.drawCircle(c, 4.5, Paint()..color = lineColor);
+        canvas.drawCircle(c, 2.0, whiteFill);
+      } else if (coords.length <= 12 || i == 0 || i == coords.length - 1) {
+        canvas.drawCircle(c, 3.3, whiteFill);
+        canvas.drawCircle(c, 3.3, dotStroke);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MileageGrowthChartPainter oldDelegate) {
+    return oldDelegate.points != points ||
+        oldDelegate.xFractions != xFractions ||
+        oldDelegate.minY != minY ||
+        oldDelegate.maxY != maxY ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.selectedIdx != selectedIdx;
+  }
+}
+
+class _MotoCostComparisonItem {
+  final String motoId;
+  final String title;
+  final String plateText;
+  final double serviceCost;
+  final double fuelCost;
+  final double docCost;
+  final int recordCount;
+  final int drivenKm;
+
+  const _MotoCostComparisonItem({
+    required this.motoId,
+    required this.title,
+    required this.plateText,
+    required this.serviceCost,
+    required this.fuelCost,
+    required this.docCost,
+    required this.recordCount,
+    required this.drivenKm,
+  });
+
+  double get totalCost => serviceCost + fuelCost + docCost;
 }

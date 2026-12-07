@@ -109,44 +109,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
 
     List<Map<String, dynamic>> tempList = [];
-    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
-
-    final Map<String, List<String>> notificationStructure = {
-      'เอกสาร': [
-        'พ.ร.บ.',
-        'ภาษีประจำปี',
-        'ใบขับขี่',
-        'ตรวจสภาพรถ',
-        'ประกันภัย',
-      ],
-      'บริการ': [
-        'ถ่ายน้ำมันเครื่อง',
-        'เปลี่ยนยาง',
-        'เปลี่ยนผ้าเบรก',
-        'เช็คระยะ',
-        'น้ำมันเบรก',
-        'หัวเทียน',
-        'เปลี่ยนอะไหล่เครื่อง',
-        'ล้อ',
-        'โช้คอัพ',
-        'เกียร์',
-        'แบต',
-        'น้ำมันเครื่อง',
-        'ผ้าเบรก',
-        'แบตเตอรี่',
-      ],
-    };
 
     try {
       // ใช้ข้อมูลรถที่โหลดไว้แล้วใน MotoProvider ทันที ไม่ต้องรอคิวรี motos ซ้ำอีกรอบ
       final Map<String, String> motoLabelMap = {};
       final Map<String, int> motoDistanceMap = {};
+      final Map<String, Map<String, dynamic>> motoDataMap = {};
       final cachedMotos = provider.motoList.isNotEmpty
           ? provider.motoList
-          : (provider.selectedMoto != null ? [provider.selectedMoto!] : const []);
+          : (provider.selectedMoto != null
+                ? [provider.selectedMoto!]
+                : const []);
       for (final d in cachedMotos) {
         final id = (d['id'] ?? '').toString();
         if (id.isEmpty) continue;
+        motoDataMap[id] = d;
         final brand = (d['brand'] ?? '').toString().trim();
         final model = (d['model'] ?? '').toString().trim();
         final variant = (d['variant'] ?? '').toString().trim();
@@ -162,100 +139,33 @@ class _NotificationScreenState extends State<NotificationScreen> {
         motoDistanceMap[id] = (d['distance'] as num?)?.toInt() ?? 0;
       }
 
-      // ดึงเฉพาะรถคันที่เลือกบนแถบด้านบนเท่านั้น
       final List<String> targetMotoIds =
           (selectedMotoId != null && selectedMotoId.isNotEmpty)
           ? [selectedMotoId]
           : <String>[];
 
-      List<Future<QuerySnapshot>> fetchTasks = [];
-      List<Map<String, String>> taskMetadatas = [];
+      final driverDocsFuture = ReminderHelper.fetchDriverLicenseReminders(
+        uid: uid,
+      );
+      final reminderFutures = targetMotoIds.map(
+        (mId) => ReminderHelper.fetchMotoReminders(
+          uid: uid,
+          motoId: mId,
+          motoData: motoDataMap[mId],
+          motoLabel: motoLabelMap[mId] ?? '',
+        ),
+      );
 
-      for (var entry in notificationStructure.entries) {
-        final category = entry.key;
-        final types = entry.value;
-
-        for (String type in types) {
-          // ระดับผู้ใช้: ดึงเฉพาะ "ใบขับขี่" (เอกสารประจำตัวผู้ขับขี่)
-          if (category == 'เอกสาร' && type == 'ใบขับขี่') {
-            fetchTasks.add(
-              userRef
-                  .collection('notifications')
-                  .doc(category)
-                  .collection(type)
-                  .get(),
-            );
-            taskMetadatas.add({
-              'category': category,
-              'type': type,
-              'motoId': '',
-            });
-          }
-
-          if (type != 'ใบขับขี่') {
-            for (String motoId in targetMotoIds) {
-              fetchTasks.add(
-                userRef
-                    .collection('motos')
-                    .doc(motoId)
-                    .collection('notifications')
-                    .doc(category)
-                    .collection(type)
-                    .get(),
-              );
-              taskMetadatas.add({
-                'category': category,
-                'type': type,
-                'motoId': motoId,
-              });
-            }
-          }
-        }
-      }
-
-      final List<QuerySnapshot> results = await Future.wait(fetchTasks);
+      final driverDocs = await driverDocsFuture;
+      final reminderLists = await Future.wait(reminderFutures);
       if (!mounted || seq != _fetchSeq) return;
 
-      for (int i = 0; i < results.length; i++) {
-        final querySnapshot = results[i];
-        final metadata = taskMetadatas[i];
-
-        for (var doc in querySnapshot.docs) {
-          final data = doc.data() as Map<String, dynamic>;
-          data['docId'] = doc.id;
-          data['type'] = metadata['type'];
-          data['category'] = metadata['category'];
-          final mId = metadata['motoId'] ?? '';
-          data['motoId'] = mId;
-          data['motoLabel'] = mId.isNotEmpty
-              ? (motoLabelMap[mId] ?? '')
-              : 'เอกสารผู้ขับขี่ (ทุกคัน)';
-
-          if (mId.isNotEmpty) {
-            data['docPath'] =
-                'users/$uid/motos/$mId/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
-          } else {
-            data['docPath'] =
-                'users/$uid/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
-          }
-          tempList.add(data);
-        }
+      for (final doc in driverDocs) {
+        doc['motoLabel'] = 'เอกสารผู้ขับขี่ (ทุกคัน)';
+        tempList.add(doc);
       }
-
-      if (targetMotoIds.isNotEmpty) {
-        final reminderLists = await Future.wait(
-          targetMotoIds.map(
-            (mId) => ReminderHelper.fetchMotoReminders(
-              uid: uid,
-              motoId: mId,
-              motoLabel: motoLabelMap[mId] ?? '',
-            ),
-          ),
-        );
-        if (!mounted || seq != _fetchSeq) return;
-        for (final list in reminderLists) {
-          tempList.addAll(list);
-        }
+      for (final list in reminderLists) {
+        tempList.addAll(list);
       }
 
       tempList = ReminderHelper.deduplicateReminders(tempList);
@@ -573,6 +483,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ? (nextKm - currentKm)
         : null;
 
+    final bool isEnabled = data['is_enabled'] != false;
     final bool isOverdue =
         (daysLeft != null && daysLeft < 0) || (kmLeft != null && kmLeft < 0);
     final bool isUrgent =
@@ -582,18 +493,39 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
     final String statusLabel;
     final Color statusColor;
-    if (isOverdue) {
+    final Color statusBgColor;
+    final Color statusBorderColor;
+    final IconData statusBellIcon;
+    if (!isEnabled) {
+      statusLabel = 'ปิดเตือน';
+      statusColor = const Color(0xFF64748B);
+      statusBgColor = const Color(0xFFF1F5F9);
+      statusBorderColor = const Color(0xFFE2E8F0);
+      statusBellIcon = Icons.notifications_off_rounded;
+    } else if (isOverdue) {
       statusLabel = 'เลยกำหนด';
-      statusColor = const Color(0xFFDC2626);
+      statusColor = kDestructiveText;
+      statusBgColor = kDestructiveBg;
+      statusBorderColor = kDestructiveBorder;
+      statusBellIcon = Icons.notifications_active_rounded;
     } else if (isUrgent) {
       statusLabel = 'ใกล้ถึง';
-      statusColor = const Color(0xFFD97706);
+      statusColor = const Color(0xFFB45309);
+      statusBgColor = const Color(0xFFFFFBEB);
+      statusBorderColor = const Color(0xFFFDE68A);
+      statusBellIcon = Icons.notifications_active_rounded;
     } else if (expiryDate != null || nextKm != null) {
       statusLabel = 'ปกติ';
-      statusColor = const Color(0xFF16A34A);
+      statusColor = const Color(0xFF047857);
+      statusBgColor = const Color(0xFFECFDF5);
+      statusBorderColor = const Color(0xFFA7F3D0);
+      statusBellIcon = Icons.notifications_active_rounded;
     } else {
       statusLabel = 'ยังไม่ระบุ';
-      statusColor = Colors.grey;
+      statusColor = const Color(0xFF64748B);
+      statusBgColor = const Color(0xFFF1F5F9);
+      statusBorderColor = const Color(0xFFE2E8F0);
+      statusBellIcon = Icons.notifications_none_rounded;
     }
 
     return InkWell(
@@ -611,58 +543,65 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Icon Badge (สไตล์เดียวกับหน้าประวัติ)
+            // Icon Badge
             Container(
-              width: 40,
-              height: 40,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
-                color: categoryColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
+                color: isEnabled
+                    ? categoryColor.withValues(alpha: 0.1)
+                    : const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(categoryIcon, color: categoryColor, size: 22),
+              child: Icon(
+                categoryIcon,
+                color: isEnabled ? categoryColor : const Color(0xFF94A3B8),
+                size: 21,
+              ),
             ),
             const SizedBox(width: 12),
 
-            // ชื่อรายการ + หมวดหมู่ + กำหนดการสั้นกระชับ (ไม่ซ้ำชื่อรถ/สเปครกตา)
+            // ชื่อรายการ + หมวดหมู่ + กำหนดการสั้นกระชับ
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          type,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1E293B),
-                          ),
+                      Text(
+                        type,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: isEnabled
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFF94A3B8),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
-                          vertical: 2,
+                          vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
-                          color: categoryColor.withValues(alpha: 0.08),
+                          color: isEnabled
+                              ? categoryColor.withValues(alpha: 0.08)
+                              : const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: categoryColor.withValues(alpha: 0.2),
-                            width: 0.8,
-                          ),
                         ),
                         child: Text(
                           category,
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w600,
-                            color: categoryColor,
+                            color: isEnabled
+                                ? categoryColor
+                                : const Color(0xFF94A3B8),
                           ),
                         ),
                       ),
@@ -681,19 +620,19 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             Icon(
                               Icons.calendar_today_outlined,
                               size: 12,
-                              color: isOverdue
+                              color: (isEnabled && isOverdue)
                                   ? statusColor
-                                  : Colors.grey[600],
+                                  : Colors.grey[500],
                             ),
                             const SizedBox(width: 4),
                             Text(
                               _formatThaiDate(expiryDate),
                               style: TextStyle(
                                 fontSize: 12,
-                                fontWeight: isOverdue
+                                fontWeight: (isEnabled && isOverdue)
                                     ? FontWeight.w600
                                     : FontWeight.normal,
-                                color: isOverdue
+                                color: (isEnabled && isOverdue)
                                     ? statusColor
                                     : Colors.grey[600],
                               ),
@@ -707,9 +646,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             Icon(
                               Icons.speed_rounded,
                               size: 12,
-                              color: (kmLeft != null && kmLeft < 0)
-                                  ? statusColor
-                                  : colors.primary,
+                              color: !isEnabled
+                                  ? Colors.grey[400]
+                                  : ((kmLeft != null && kmLeft < 0)
+                                        ? statusColor
+                                        : colors.primary),
                             ),
                             const SizedBox(width: 3),
                             Text(
@@ -717,9 +658,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: (kmLeft != null && kmLeft < 0)
-                                    ? statusColor
-                                    : colors.primary,
+                                color: !isEnabled
+                                    ? Colors.grey[500]
+                                    : ((kmLeft != null && kmLeft < 0)
+                                          ? statusColor
+                                          : colors.primary),
                               ),
                             ),
                           ],
@@ -737,33 +680,40 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
 
-            // สถานะสั้นกระชับ + ปุ่มแก้ไข (วางจังหวะเดียวกับหน้าประวัติ)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  statusLabel,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: statusColor,
+            // ป้ายสถานะรวมสัญลักษณ์เปิด/ปิดชิ้นเดียว เรียบหรู สบายตา
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 5.5,
+              ),
+              decoration: BoxDecoration(
+                color: statusBgColor,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: statusBorderColor),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(statusBellIcon, size: 13.5, color: statusColor),
+                  const SizedBox(width: 4.5),
+                  Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusColor,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  icon: Icon(
-                    Icons.edit_outlined,
-                    size: 18,
-                    color: Colors.grey[400],
-                  ),
-                  onPressed: () => _handleEdit(context, data),
-                  tooltip: 'แก้ไขรายการ',
-                ),
-              ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: Colors.grey[350],
             ),
           ],
         ),
@@ -837,7 +787,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                 AppEmptyStateCard(
                                   colors: colors,
                                   icon: Icons.notifications_active_outlined,
-                                  title: 'ยังไม่มีรายการแจ้งเตือนสำหรับรถคันนี้',
+                                  title:
+                                      'ยังไม่มีรายการแจ้งเตือนสำหรับรถคันนี้',
                                   subtitle:
                                       'ตั้งเตือนรอบเช็คระยะอะไหล่ตามคู่มือรถ หรือวันต่ออายุ พ.ร.บ. ภาษี และประกันภัย เพื่อให้แอปและ LINE คอยเตือนล่วงหน้า',
                                   actionLabel: 'แจ้งเตือนงานบริการ',

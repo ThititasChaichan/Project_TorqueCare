@@ -1,11 +1,12 @@
-import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:flutter_line_sdk/flutter_line_sdk.dart';
-import 'package:http/http.dart' as http;
-import 'package:moto/screen/motoProfile.dart';
+import 'package:moto/auth_provider.dart';
+import 'package:moto/main.dart';
 import 'package:moto/screen/registerPage.dart';
+import 'package:moto/theme/app_theme.dart';
+import 'package:provider/provider.dart';
 
 class LoginField extends StatefulWidget {
   const LoginField({super.key});
@@ -22,62 +23,20 @@ class _LoginFieldState extends State<LoginField> {
   bool _loading = false;
   bool _obscurePassword = true;
 
-  Future<void> _loginWithLine() async {
-    try {
-      final result = await LineSDK.instance.login();
-      final accessToken = result.accessToken.value;
-
-      final response = await http.post(
-        Uri.parse('YOUR_CLOUD_FUNCTION_URL'),
-        body: {'lineAccessToken': accessToken},
-      );
-
-      if (response.statusCode == 200) {
-        final firebaseToken = json.decode(response.body)['firebaseToken'];
-        await FirebaseAuth.instance.signInWithCustomToken(firebaseToken);
-
-        if (mounted) {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(builder: (_) => const MotoProfilePage()),
-            (route) => false,
-          );
-        }
-      } else {
-        throw Exception('Failed to get Firebase token');
-      }
-    } catch (e) {
-      debugPrint('Login failed: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Login failed: $e')));
-      }
-    }
-  }
-
-  Future<void> signInWithLineToken(String firebaseToken) async {
-    try {
-      await FirebaseAuth.instance.signInWithCustomToken(firebaseToken);
-      debugPrint('เข้าสู่ระบบ Firebase สำเร็จ');
-    } catch (e) {
-      debugPrint('เข้าสู่ระบบ Firebase ล้มเหลว: $e');
-    }
-  }
-
   Future<void> _loginWithEmail() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _loading = true);
     try {
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: _userController.text.trim(),
         password: _passController.text,
       );
+      await _syncAuthProfileToFirestore(cred.user);
       if (mounted) {
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (_) => const MotoProfilePage()),
+          MaterialPageRoute(builder: (_) => const AuthGate()),
           (route) => false,
         );
       }
@@ -91,15 +50,11 @@ class _LoginFieldState extends State<LoginField> {
         msg = 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
       }
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        showAppToast(context, msg, isError: true);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+        showAppToast(context, 'เกิดข้อผิดพลาด: $e', isError: true);
       }
     } finally {
       if (mounted) {
@@ -290,14 +245,90 @@ class _LoginFieldState extends State<LoginField> {
 
     if (sentToEmail != null && mounted) {
       _userController.text = sentToEmail;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 5),
-          content: Text(
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppCardSnackBar(
             'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ $sentToEmail แล้ว (โปรดเช็คกล่องจดหมายและ Junk/Spam)',
+            duration: const Duration(seconds: 5),
           ),
-        ),
-      );
+        );
+    }
+  }
+
+  Future<void> _syncAuthProfileToFirestore(
+    User? user, {
+    GoogleSignInAccount? googleUser,
+  }) async {
+    if (user == null) return;
+    try {
+      final docRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid);
+      final snap = await docRef.get();
+      final existing = snap.data() ?? const <String, dynamic>{};
+
+      String firstNonEmpty(Iterable<String?> candidates) {
+        for (final item in candidates) {
+          final v = (item ?? '').trim();
+          if (v.isNotEmpty) return v;
+        }
+        return '';
+      }
+
+      final resolvedEmail = firstNonEmpty([
+        existing['email']?.toString(),
+        user.email,
+        googleUser?.email,
+        ...user.providerData.map((p) => p.email),
+      ]);
+
+      final emailPrefix = resolvedEmail.contains('@')
+          ? resolvedEmail.split('@').first.trim()
+          : '';
+
+      final resolvedName = firstNonEmpty([
+        existing['username']?.toString(),
+        user.displayName,
+        googleUser?.displayName,
+        ...user.providerData.map((p) => p.displayName),
+        emailPrefix,
+      ]);
+
+      final resolvedPhoto = firstNonEmpty([
+        existing['photoUrl']?.toString(),
+        user.photoURL,
+        googleUser?.photoUrl,
+        ...user.providerData.map((p) => p.photoURL),
+      ]);
+
+      final updates = <String, dynamic>{};
+      if ((existing['email'] ?? '').toString().trim().isEmpty &&
+          resolvedEmail.isNotEmpty) {
+        updates['email'] = resolvedEmail;
+      }
+      if ((existing['username'] ?? '').toString().trim().isEmpty &&
+          resolvedName.isNotEmpty) {
+        updates['username'] = resolvedName;
+      }
+      if ((existing['photoUrl'] ?? '').toString().trim().isEmpty &&
+          resolvedPhoto.isNotEmpty) {
+        updates['photoUrl'] = resolvedPhoto;
+      }
+
+      if (updates.isNotEmpty) {
+        updates['updatedAt'] = FieldValue.serverTimestamp();
+        await docRef.set(updates, SetOptions(merge: true));
+      }
+
+      if ((user.displayName ?? '').trim().isEmpty && resolvedName.isNotEmpty) {
+        await user.updateDisplayName(resolvedName);
+      }
+      if ((user.photoURL ?? '').trim().isEmpty && resolvedPhoto.isNotEmpty) {
+        await user.updatePhotoURL(resolvedPhoto);
+      }
+    } catch (e) {
+      debugPrint('Sync auth profile warning: $e');
     }
   }
 
@@ -311,19 +342,48 @@ class _LoginFieldState extends State<LoginField> {
         accessToken: googleAuth.accessToken,
         idToken: googleAuth.idToken,
       );
-      await FirebaseAuth.instance.signInWithCredential(credential);
+      final userCred = await FirebaseAuth.instance.signInWithCredential(
+        credential,
+      );
+      await _syncAuthProfileToFirestore(userCred.user, googleUser: googleUser);
       if (mounted) {
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (_) => const MotoProfilePage()),
+          MaterialPageRoute(builder: (_) => const AuthGate()),
           (route) => false,
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        showAppToast(context, 'Google Sign-In ล้มเหลว: $e', isError: true);
+      }
+    }
+  }
+
+  Future<void> _signInWithLine() async {
+    if (_loading) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _loading = true);
+    try {
+      final cred = await context.read<AuthProvider>().signInWithLineAccount();
+      if (!mounted) return;
+      if (cred == null) {
+        setState(() => _loading = false);
+        return;
+      }
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const AuthGate()),
+        (route) => false,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showAppToast(
           context,
-        ).showSnackBar(SnackBar(content: Text('Google Sign-In ล้มเหลว: $e')));
+          'เข้าสู่ระบบด้วย LINE ไม่สำเร็จ: $e',
+          isError: true,
+        );
       }
     }
   }
@@ -539,14 +599,14 @@ class _LoginFieldState extends State<LoginField> {
               ),
               const SizedBox(height: 16),
 
-              // ปุ่ม Social Login คู่ซ้าย-ขวา สมดุลเต็มความกว้างการ์ด
+              // ปุ่ม Social Login คู่ซ้าย-ขวา (Google และ LINE) ใช้งานได้จริงครบทั้งคู่
               Row(
                 children: [
                   Expanded(
                     child: SizedBox(
                       height: 48,
                       child: OutlinedButton(
-                        onPressed: _signInWithGoogle,
+                        onPressed: _loading ? null : _signInWithGoogle,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1F2937),
                           backgroundColor: Colors.white,
@@ -584,7 +644,7 @@ class _LoginFieldState extends State<LoginField> {
                     child: SizedBox(
                       height: 48,
                       child: ElevatedButton(
-                        onPressed: _loginWithLine,
+                        onPressed: _loading ? null : _signInWithLine,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF06C755),
                           foregroundColor: Colors.white,

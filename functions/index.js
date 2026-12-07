@@ -8,11 +8,8 @@
  */
 
 const { setGlobalOptions } = require("firebase-functions");
-const { onRequest } = require("firebase-functions/https");
-const logger = require("firebase-functions/logger");
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
-const fetch = require("node-fetch");
 const axios = require("axios");
 
 admin.initializeApp();
@@ -46,7 +43,11 @@ exports.sendWelcomeLineMessage = functions.firestore
     const newValue = change.after.data();
     const previousValue = change.before.data();
 
-    if (newValue.lineUserId && newValue.lineUserId !== previousValue.lineUserId) {
+    if (
+      newValue.lineUserId &&
+      newValue.lineUserId !== previousValue.lineUserId &&
+      newValue.welcomeSentByApp !== true
+    ) {
       const lineId = newValue.lineUserId;
 
       const messagePayload = {

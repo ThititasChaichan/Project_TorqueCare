@@ -716,42 +716,47 @@ async function collectUserReminders(db, uid, motoMap) {
   if (!licenseSnap.empty) {
     const sorted = licenseSnap.docs
       .map((d) => ({ ref: d.ref, data: d.data() }))
+      .filter((x) => x.data.is_enabled !== false)
       .sort((a, b) => getDocTimestampMs(b.data) - getDocTimestampMs(a.data));
-    results.push({
-      ref: sorted[0].ref,
-      data: sorted[0].data,
-      type: "ใบขับขี่",
-      category: "เอกสาร",
-      motoId: "",
-      groupTitle: "เอกสารผู้ขับขี่",
-      subMeta: "",
-      currentKm: null,
-    });
+    if (sorted.length > 0) {
+      results.push({
+        ref: sorted[0].ref,
+        data: sorted[0].data,
+        type: "ใบขับขี่",
+        category: "เอกสาร",
+        motoId: "",
+        groupTitle: "เอกสารผู้ขับขี่",
+        subMeta: "",
+        currentKm: null,
+      });
+    }
   }
 
   // 2) รายการแจ้งเตือนแยกตามคันรถ
   for (const [motoId, motoInfo] of Object.entries(motoMap)) {
     const dedupPerMoto = new Map();
 
-    for (const [category, types] of Object.entries(LEGACY_NOTIFICATION_STRUCTURE)) {
-      for (const type of types) {
-        if (type === "ใบขับขี่") continue;
-        const snap = await db
-          .collection("users")
-          .doc(uid)
-          .collection("motos")
-          .doc(motoId)
-          .collection("notifications")
-          .doc(category)
-          .collection(type)
-          .get();
+    if (!motoInfo.legacyNotificationsMigrated) {
+      for (const [category, types] of Object.entries(LEGACY_NOTIFICATION_STRUCTURE)) {
+        for (const type of types) {
+          if (type === "ใบขับขี่") continue;
+          const snap = await db
+            .collection("users")
+            .doc(uid)
+            .collection("motos")
+            .doc(motoId)
+            .collection("notifications")
+            .doc(category)
+            .collection(type)
+            .get();
 
-        for (const d of snap.docs) {
-          const data = d.data();
-          const key = canonicalItemKey(category, type, data.part_id);
-          const prev = dedupPerMoto.get(key);
-          if (!prev || getDocTimestampMs(data) >= getDocTimestampMs(prev.data)) {
-            dedupPerMoto.set(key, { ref: d.ref, data, type, category });
+          for (const d of snap.docs) {
+            const data = d.data();
+            const key = canonicalItemKey(category, type, data.part_id);
+            const prev = dedupPerMoto.get(key);
+            if (!prev || getDocTimestampMs(data) >= getDocTimestampMs(prev.data)) {
+              dedupPerMoto.set(key, { ref: d.ref, data, type, category });
+            }
           }
         }
       }
@@ -777,6 +782,7 @@ async function collectUserReminders(db, uid, motoMap) {
     }
 
     for (const item of dedupPerMoto.values()) {
+      if (item.data && item.data.is_enabled === false) continue;
       results.push({
         ref: item.ref,
         data: item.data,
@@ -799,9 +805,9 @@ async function collectUserReminders(db, uid, motoMap) {
  * - ระยะกิโลเมตร: เตือนครั้งเดียวตอนเข้าช่วง <= 300 กม. และเตือนครั้งเดียวตอนข้ามเกินกำหนด (< 0 กม.)
  * - วันครบกำหนด: เตือนล่วงหน้า 7 วัน, 3 วัน, วันครบกำหนด (0), เลยกำหนดวันแรก (-1), และทวนสัปดาห์ละ 1 ครั้งหากยังค้างอยู่
  */
-function evaluateDailyAlert(rem, today) {
+function evaluateDailyAlert(rem, today, leadDays = 7, leadKm = 300) {
   const { ref, data, type, currentKm } = rem;
-  if (!data) return null;
+  if (!data || data.is_enabled === false) return null;
 
   const nextKm =
     typeof data.next_km === "number"
@@ -827,7 +833,7 @@ function evaluateDailyAlert(rem, today) {
       return null;
     }
 
-    if (kmLeft <= 300) {
+    if (kmLeft <= leadKm) {
       const stageKey = `near_${nextKm}`;
       if (
         data.last_cron_km_stage !== stageKey &&
@@ -868,7 +874,7 @@ function evaluateDailyAlert(rem, today) {
   const diffDays = Math.round((expiryDay - today) / 86400000);
   const dateText = `ครบกำหนด ${formatThaiShortDate(expiryDate)}`;
 
-  if (diffDays === 7 || diffDays === 3 || diffDays === 0) {
+  if (diffDays === leadDays || diffDays === 7 || diffDays === 3 || diffDays === 0) {
     return {
       type,
       statusLabel: diffDays === 0 ? "ครบกำหนดวันนี้" : `อีก ${diffDays} วัน`,
@@ -917,6 +923,7 @@ async function runDailyAlertsForUsers(db, usersDocs, today, isDryRun) {
           typeof m.distance === "number"
             ? m.distance
             : parseInt(m.distance || "0", 10) || 0,
+        legacyNotificationsMigrated: m.legacyNotificationsMigrated === true,
       };
     });
 
@@ -924,8 +931,17 @@ async function runDailyAlertsForUsers(db, usersDocs, today, isDryRun) {
     const groupMap = new Map();
     const pendingStamps = [];
 
+    const userLeadDays =
+      typeof userData.alertLeadDays === "number" && userData.alertLeadDays > 0
+        ? userData.alertLeadDays
+        : 7;
+    const userLeadKm =
+      typeof userData.alertLeadKm === "number" && userData.alertLeadKm > 0
+        ? userData.alertLeadKm
+        : 300;
+
     for (const rem of reminders) {
-      const alert = evaluateDailyAlert(rem, today);
+      const alert = evaluateDailyAlert(rem, today, userLeadDays, userLeadKm);
       if (!alert) continue;
 
       const gKey = rem.motoId || "_DRIVER_DOC_";
@@ -1022,6 +1038,7 @@ async function runMonthlyReportForUsers(db, usersDocs, today, isDryRun, forceMon
           typeof m.distance === "number"
             ? m.distance
             : parseInt(m.distance || "0", 10) || 0,
+        legacyNotificationsMigrated: m.legacyNotificationsMigrated === true,
       };
     });
 

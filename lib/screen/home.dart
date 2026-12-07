@@ -7,8 +7,10 @@ import 'package:provider/provider.dart';
 import '../moto_provider.dart';
 import '../notification_service.dart';
 import '../reminder_helper.dart';
+import '../thai_oil_price_service.dart';
 import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
+import 'editMoto.dart';
 import 'empty_state_card.dart';
 import 'fuel_bottom_sheet.dart';
 import 'uiverse_loader.dart';
@@ -30,15 +32,73 @@ class _HomeScreenState extends State<HomeScreen> {
   int _fetchSeq = 0;
   int _selectedFilter = 0; // 0: ทั้งหมด, 1: เอกสาร, 2: บริการ
 
+  ThaiFuelStation _oilStation = ThaiFuelStation.ptt;
+  ThaiOilPriceSnapshot? _oilSnapshot;
+  bool _loadingOilPrices = true;
+
   @override
   void initState() {
     super.initState();
+    _loadOilPrices();
     // หน่วงการตั้งเวลาแจ้งเตือนพื้นหลังเล็กน้อยเพื่อให้เรนเดอร์หน้าแรกลื่นไหลทันทีโดยไม่แย่งแบนด์วิดท์
     Future.delayed(const Duration(milliseconds: 1800), () {
       if (mounted) {
         NotificationService().fetchAndScheduleNotifications();
       }
     });
+  }
+
+  Future<void> _loadOilPrices({bool forceRefresh = false}) async {
+    if (mounted) setState(() => _loadingOilPrices = true);
+    try {
+      final (prefStation, _) = await ThaiOilPriceService.loadUserPreferences();
+      final snap = await ThaiOilPriceService.fetchLatestPrices(
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _oilStation = prefStation;
+        _oilSnapshot = snap;
+        _loadingOilPrices = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingOilPrices = false);
+    }
+  }
+
+  Future<void> _changeOilStation(
+    ThaiFuelStation station,
+    String? currentMotoFuel,
+  ) async {
+    setState(() => _oilStation = station);
+    await ThaiOilPriceService.saveUserPreferences(
+      station: station,
+      fuelType: (currentMotoFuel != null && currentMotoFuel.isNotEmpty)
+          ? currentMotoFuel
+          : 'แก๊สโซฮอล์ 95',
+    );
+  }
+
+  Future<void> _openEditSelectedMoto(Map<String, dynamic> moto) async {
+    final motoId = moto['id']?.toString();
+    if (motoId == null || motoId.isEmpty) return;
+
+    final result = await Navigator.push<dynamic>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EditMotoPage(motoId: motoId, existingData: moto),
+      ),
+    );
+    if (!mounted) return;
+    if (result != null) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        await context.read<MotoProvider>().loadMotosFromFirestore(uid: uid);
+      }
+      if (mounted) {
+        _fetchNotifications(silent: true);
+      }
+    }
   }
 
   @override
@@ -78,8 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final provider = context.read<MotoProvider>();
-    String? motoId =
-        targetMotoId ?? provider.selectedMoto?['id']?.toString();
+    String? motoId = targetMotoId ?? provider.selectedMoto?['id']?.toString();
 
     // หากเปิดแอปมายังไม่ได้เลือกรถ ให้โหลดคันแรกของบัญชีมาเลือกให้อัตโนมัติ
     if (motoId == null || motoId.isEmpty) {
@@ -88,101 +147,21 @@ class _HomeScreenState extends State<HomeScreen> {
       motoId = provider.selectedMoto?['id']?.toString();
     }
 
-    final Map<String, List<String>> structure = {
-      'เอกสาร': [
-        'พ.ร.บ.',
-        'ภาษีประจำปี',
-        'ใบขับขี่',
-        'ตรวจสภาพรถ',
-        'ประกันภัย',
-      ],
-      'บริการ': [
-        'ถ่ายน้ำมันเครื่อง',
-        'เปลี่ยนยาง',
-        'เปลี่ยนผ้าเบรก',
-        'เช็คระยะ',
-        'น้ำมันเบรก',
-        'หัวเทียน',
-        'เปลี่ยนอะไหล่เครื่อง',
-        'ล้อ',
-        'โช้คอัพ',
-        'เกียร์',
-        'แบต',
-        'น้ำมันเครื่อง',
-        'ผ้าเบรก',
-        'แบตเตอรี่',
-      ],
-    };
-
-    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
-    List<Future<QuerySnapshot>> tasks = [];
-    List<Map<String, String>> metas = [];
-
-    for (var entry in structure.entries) {
-      final category = entry.key;
-      for (var type in entry.value) {
-        // ระดับผู้ใช้: ดึงเฉพาะ "ใบขับขี่" เท่านั้น (เอกสารประจำตัวผู้ขับขี่ ไม่ผูกคันรถ)
-        if (category == 'เอกสาร' && type == 'ใบขับขี่') {
-          tasks.add(
-            userRef
-                .collection('notifications')
-                .doc(category)
-                .collection(type)
-                .get(),
-          );
-          metas.add({'category': category, 'type': type, 'motoId': ''});
-        }
-
-        // ระดับรถ: ดึงเฉพาะของรถคันที่เลือกอยู่เท่านั้น!
-        if (motoId != null && motoId.isNotEmpty && type != 'ใบขับขี่') {
-          tasks.add(
-            userRef
-                .collection('motos')
-                .doc(motoId)
-                .collection('notifications')
-                .doc(category)
-                .collection(type)
-                .get(),
-          );
-          metas.add({'category': category, 'type': type, 'motoId': motoId});
-        }
-      }
-    }
-
     try {
-      final results = await Future.wait(tasks);
+      final driverFuture = ReminderHelper.fetchDriverLicenseReminders(uid: uid);
+      final motoFuture = (motoId != null && motoId.isNotEmpty)
+          ? ReminderHelper.fetchMotoReminders(
+              uid: uid,
+              motoId: motoId,
+              motoData: provider.selectedMoto,
+            )
+          : Future.value(<Map<String, dynamic>>[]);
+
+      final driverDocs = await driverFuture;
+      final motoReminders = await motoFuture;
       if (!mounted || seq != _fetchSeq) return;
-      List<Map<String, dynamic>> tempList = [];
 
-      for (int i = 0; i < results.length; i++) {
-        for (var doc in results[i].docs) {
-          final data = doc.data() as Map<String, dynamic>;
-          data['docId'] = doc.id;
-          data['type'] = metas[i]['type'];
-          data['category'] = metas[i]['category'];
-          data['motoId'] = metas[i]['motoId'];
-          if (metas[i]['motoId']!.isNotEmpty) {
-            data['docPath'] =
-                'users/$uid/motos/${metas[i]['motoId']}/notifications/${metas[i]['category']}/${metas[i]['type']}/${doc.id}';
-            data['historyPath'] =
-                'users/$uid/motos/${metas[i]['motoId']}/history';
-          } else {
-            data['docPath'] =
-                'users/$uid/notifications/${metas[i]['category']}/${metas[i]['type']}/${doc.id}';
-            data['historyPath'] = 'users/$uid/history';
-          }
-          tempList.add(data);
-        }
-      }
-
-      if (motoId != null && motoId.isNotEmpty) {
-        final newReminders = await ReminderHelper.fetchMotoReminders(
-          uid: uid,
-          motoId: motoId,
-        );
-        if (!mounted || seq != _fetchSeq) return;
-        tempList.addAll(newReminders);
-      }
+      List<Map<String, dynamic>> tempList = [...driverDocs, ...motoReminders];
       tempList = ReminderHelper.deduplicateReminders(tempList);
 
       // เรียงตาม expiry_date (ใกล้หมดอายุก่อน)
@@ -222,10 +201,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openFuelLogSheet(Map<String, dynamic>? moto) {
     if (moto == null || (moto['id']?.toString().isEmpty ?? true)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('กรุณาเลือกรถจักรยานยนต์ก่อนบันทึกการเติมน้ำมัน'),
-        ),
+      showAppToast(
+        context,
+        'กรุณาเลือกรถจักรยานยนต์ก่อนบันทึกการเติมน้ำมัน',
+        isWarning: true,
       );
       return;
     }
@@ -285,9 +264,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 controller: ctrl,
                 autofocus: true,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
                 decoration: InputDecoration(
                   labelText: 'เลขไมล์หน้าปัดรถ (กม.)',
+                  hintText:
+                      'เช่น ${NumberFormat('#,###').format(currentKm + 150)}',
                   suffixText: 'กม.',
                   errorText: errorText,
                   border: OutlineInputBorder(
@@ -316,7 +300,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 }
                 if (val < currentKm) {
                   setDialogState(
-                    () => errorText = 'เลขไมล์ต้องไม่น้อยกว่าเดิม ($currentKm กม.)',
+                    () => errorText =
+                        'เลขไมล์ต้องไม่น้อยกว่าเดิม (${NumberFormat('#,###').format(currentKm)} กม.)',
+                  );
+                  return;
+                }
+                if (val > 999999 ||
+                    (currentKm > 0 && val - currentKm > 50000)) {
+                  setDialogState(
+                    () => errorText =
+                        'เลขไมล์เพิ่มขึ้นสูงผิดปกติ กรุณาตรวจสอบตัวเลขอีกครั้ง',
                   );
                   return;
                 }
@@ -332,6 +325,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (updatedKm == null || updatedKm == currentKm) return;
 
     try {
+      final nowTs = Timestamp.now();
       await FirebaseFirestore.instance
           .collection('users')
           .doc(uid)
@@ -340,27 +334,26 @@ class _HomeScreenState extends State<HomeScreen> {
           .update({
             'distance': updatedKm,
             'updatedAt': FieldValue.serverTimestamp(),
+            'mileageLogs': FieldValue.arrayUnion([
+              {'km': updatedKm, 'at': nowTs, 'label': 'อัปเดตเลขไมล์'},
+            ]),
           });
 
       if (!mounted) return;
       context.read<MotoProvider>().updateSelectedMotoDistance(
         updatedKm,
         motoId: motoId,
+        loggedAt: nowTs,
       );
       // ตรวจสอบแจ้งเตือนระยะกิโลเมตรทันทีหลังอัปเดตไมล์
       NotificationService().fetchAndScheduleNotifications();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'อัปเดตเลขไมล์เป็น ${NumberFormat('#,###').format(updatedKm)} กม. เรียบร้อย',
-          ),
-        ),
+      showAppToast(
+        context,
+        'อัปเดตเลขไมล์เป็น ${NumberFormat('#,###').format(updatedKm)} กม. เรียบร้อย',
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('อัปเดตไมล์ไม่สำเร็จ: $e')));
+        showAppToast(context, 'อัปเดตไมล์ไม่สำเร็จ: $e', isError: true);
       }
     }
   }
@@ -368,13 +361,23 @@ class _HomeScreenState extends State<HomeScreen> {
   String _formatThaiDate(DateTime? date) {
     if (date == null) return 'ไม่มีกำหนด';
     const thaiMonths = [
-      '', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
-      'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+      '',
+      'ม.ค.',
+      'ก.พ.',
+      'มี.ค.',
+      'เม.ย.',
+      'พ.ค.',
+      'มิ.ย.',
+      'ก.ค.',
+      'ส.ค.',
+      'ก.ย.',
+      'ต.ค.',
+      'พ.ย.',
+      'ธ.ค.',
     ];
     final year = (date.year + 543) % 100;
     return '${date.day} ${thaiMonths[date.month]} $year';
   }
-
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +411,7 @@ class _HomeScreenState extends State<HomeScreen> {
           (days != null && days < 0) || (kmDiff != null && kmDiff < 0);
       final bool isUrgent =
           (days != null && days >= 0 && days <= 30) ||
-              (kmDiff != null && kmDiff >= 0 && kmDiff <= 1000);
+          (kmDiff != null && kmDiff >= 0 && kmDiff <= 1000);
 
       if (isOverdue) {
         overdueCount++;
@@ -426,11 +429,13 @@ class _HomeScreenState extends State<HomeScreen> {
     // กรองตามหมวดหมู่ (0: ทั้งหมด, 1: เอกสาร, 2: งานบริการ)
     List<Map<String, dynamic>> displayedList = sortedNotifications;
     if (_selectedFilter == 1) {
-      displayedList =
-          sortedNotifications.where((n) => n['category'] == 'เอกสาร').toList();
+      displayedList = sortedNotifications
+          .where((n) => n['category'] == 'เอกสาร')
+          .toList();
     } else if (_selectedFilter == 2) {
-      displayedList =
-          sortedNotifications.where((n) => n['category'] == 'บริการ').toList();
+      displayedList = sortedNotifications
+          .where((n) => n['category'] == 'บริการ')
+          .toList();
     }
 
     return Scaffold(
@@ -440,9 +445,7 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: colors.primary,
         foregroundColor: Colors.white,
         elevation: 4,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         icon: const Icon(Icons.local_gas_station_rounded, size: 22),
         label: const Text(
           'เติมน้ำมัน',
@@ -454,7 +457,12 @@ class _HomeScreenState extends State<HomeScreen> {
           : RefreshIndicator(
               color: colors.primary,
               backgroundColor: colors.surface,
-              onRefresh: _fetchNotifications,
+              onRefresh: () async {
+                await Future.wait([
+                  _fetchNotifications(),
+                  _loadOilPrices(forceRefresh: true),
+                ]);
+              },
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
@@ -469,6 +477,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     overdueCount,
                     urgentCount,
                   ),
+
+                  // 2. Live Retail Oil Price Card
+                  _buildLiveOilPriceCard(colors, moto),
 
                   if (_notifications.isEmpty)
                     Padding(
@@ -539,10 +550,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Text(
                     'ยังไม่ได้เลือกจักรยานยนต์',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                   ),
                   SizedBox(height: 2),
                   Text(
@@ -557,259 +565,729 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    final brand = moto['brand'] ?? 'รถของฉัน';
-    final model = moto['model'] ?? '';
+    final brand = (moto['brand'] ?? 'รถของฉัน').toString().trim();
+    final model = (moto['model'] ?? '').toString().trim();
     final variant = (moto['variant'] ?? '').toString().trim();
-    final plate = formatPlateWithProvince(
-      moto['plate'],
-      moto['plateProvince'],
-    );
-    final distance = moto['distance'] ?? 0;
+    final year = (moto['year'] ?? '').toString().trim();
+    final fuelType = (moto['fuelType'] ?? '').toString().trim();
+    final int distance = (moto['distance'] is num)
+        ? (moto['distance'] as num).toInt()
+        : (int.tryParse((moto['distance'] ?? '0').toString()) ?? 0);
     final profile = context.watch<MotoProvider>().selectedMotoProfile;
-    final psi = profile?.specs?.tirePressurePsi;
+    final specs = profile?.specs;
+    final psi = specs?.tirePressurePsi;
+    final num? rawCc = specs?.engineCc ?? (moto['engineCc'] as num?);
 
-    // สถานะสุขภาพรถ
-    Color statusColor;
-    Color statusBg;
-    String statusText;
-    IconData statusIcon;
+    final subtitleParts = <String>[
+      if (variant.isNotEmpty) variant,
+      if (year.isNotEmpty) 'ปี $year',
+      if (rawCc != null && rawCc > 0) '${rawCc.toStringAsFixed(0)} cc',
+    ];
+
+    // สถานะสุขภาพรถ (โทนพาสเทลเรียบหรู สอดคล้องกับหน้าแจ้งเตือน)
+    final Color statusColor;
+    final Color statusBg;
+    final Color statusBorder;
+    final String statusText;
+    final IconData statusIcon;
 
     if (overdueCount > 0) {
-      statusColor = const Color(0xFFD32F2F);
-      statusBg = const Color(0xFFFFEBEE);
-      statusText = '$overdueCount รายการเลยกำหนด';
+      statusColor = kDestructiveText;
+      statusBg = kDestructiveBg;
+      statusBorder = kDestructiveBorder;
+      statusText = 'เลยกำหนด $overdueCount';
       statusIcon = Icons.error_outline_rounded;
     } else if (urgentCount > 0) {
-      statusColor = const Color(0xFFE65100);
-      statusBg = const Color(0xFFFFF3E0);
-      statusText = '$urgentCount รายการใกล้ครบกำหนด';
-      statusIcon = Icons.warning_amber_rounded;
+      statusColor = const Color(0xFFB45309);
+      statusBg = const Color(0xFFFFFBEB);
+      statusBorder = const Color(0xFFFDE68A);
+      statusText = 'ใกล้ถึง $urgentCount';
+      statusIcon = Icons.schedule_rounded;
     } else {
-      statusColor = const Color(0xFF2E7D32);
-      statusBg = const Color(0xFFE8F5E9);
-      statusText = 'ปกติทุกรายการ';
-      statusIcon = Icons.check_circle_outline_rounded;
+      statusColor = const Color(0xFF047857);
+      statusBg = const Color(0xFFECFDF5);
+      statusBorder = const Color(0xFFA7F3D0);
+      statusText = 'สภาพปกติ';
+      statusIcon = Icons.verified_rounded;
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final bool isCompact = constraints.maxWidth < 340;
+          final bool stackStats = constraints.maxWidth < 310;
+
           final Widget statusPill = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
             decoration: BoxDecoration(
               color: statusBg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: statusColor.withValues(alpha: 0.25)),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: statusBorder),
             ),
-            child: isCompact
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(statusIcon, size: 13.5, color: statusColor),
+                const SizedBox(width: 4.5),
+                Text(
+                  statusText,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: statusColor,
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          final Widget plateBox = ThaiMotoLicensePlate(
+            plate: moto['plate'],
+            province: moto['plateProvince'],
+          );
+
+          final Widget mileageBox = Tooltip(
+            message: 'แตะเพื่ออัปเดตเลขไมล์ปัจจุบัน',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13),
+                onTap: () => _showQuickUpdateMileageDialog(moto),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: colors.primary.withValues(alpha: 0.22),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(statusIcon, size: 15, color: statusColor),
-                      const SizedBox(width: 5),
-                      Flexible(
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            size: 14,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              'เลขไมล์สะสม',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(3.5),
+                            decoration: BoxDecoration(
+                              color: colors.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              Icons.edit_rounded,
+                              size: 11.5,
+                              color: colors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
                         child: Text(
-                          statusText,
+                          '${NumberFormat('#,###').format(distance)} กม.',
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: statusColor,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: colors.primary,
+                            height: 1.15,
                           ),
                         ),
                       ),
-                    ],
-                  )
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(statusIcon, size: 18, color: statusColor),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
-                        statusText,
-                        textAlign: TextAlign.center,
+                        'แตะเพื่ออัปเดตเลขไมล์',
                         style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: statusColor,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w500,
+                          color: colors.primary.withValues(alpha: 0.72),
                         ),
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
           );
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // แถวบน: โลโก้ค่ายรถ + ชื่อรุ่น/ปี/สเปก + ป้ายสถานะสุขภาพรถ
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  // Motorcycle Avatar
                   Container(
-                    width: 48,
-                    height: 48,
+                    width: 52,
+                    height: 52,
+                    padding: const EdgeInsets.all(9),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          colors.primary,
-                          colors.primary.withValues(alpha: 0.8),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(14),
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(15),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                    child: const Icon(
-                      Icons.two_wheeler_rounded,
-                      color: Colors.white,
-                      size: 26,
+                    child: buildMotoBrandLogo(
+                      brand,
+                      size: 32,
+                      fallbackColor: colors.primary,
                     ),
                   ),
                   const SizedBox(width: 12),
-
-                  // Info
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '$brand $model${variant.isNotEmpty ? ' • $variant' : ''}',
+                          '$brand $model'.trim(),
                           style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1E232A),
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1E293B),
+                            height: 1.22,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            // Plate
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.grey[50],
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: Colors.black87,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Text(
-                                plate,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 11,
-                                  color: Colors.black87,
-                                ),
-                              ),
+                        if (subtitleParts.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitleParts.join(' • '),
+                            style: const TextStyle(
+                              fontSize: 12.2,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF64748B),
                             ),
-                            // Mileage (แตะเพื่ออัปเดตเลขไมล์ด่วน)
-                            Tooltip(
-                              message: 'แตะเพื่ออัปเดตเลขไมล์ปัจจุบัน',
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () => _showQuickUpdateMileageDialog(moto),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.primary.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: colors.primary.withValues(
-                                        alpha: 0.25,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.speed_rounded,
-                                        size: 12,
-                                        color: colors.primary,
-                                      ),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        '${NumberFormat('#,###').format(distance)} กม.',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: colors.primary,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 3),
-                                      Icon(
-                                        Icons.edit_rounded,
-                                        size: 11,
-                                        color: colors.primary,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (psi != null)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.blueGrey.withValues(
-                                    alpha: 0.08,
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'ลมยาง ${psi.front}/${psi.rearSolo} PSI',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.blueGrey[700],
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-
-                  if (!isCompact) ...[
-                    const SizedBox(width: 8),
-                    statusPill,
-                  ],
+                  if (!stackStats) ...[const SizedBox(width: 8), statusPill],
                 ],
               ),
-              if (isCompact) ...[
-                const SizedBox(height: 10),
-                statusPill,
-              ],
+              if (stackStats) ...[const SizedBox(height: 10), statusPill],
+
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 13),
+                child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+              ),
+
+              // แถวกลาง: ป้ายทะเบียนรถจักรยานยนต์จริง 3 บรรทัด (สัดส่วนจริง) คู่กับกล่องเลขไมล์สะสม
+              if (stackStats) ...[
+                plateBox,
+                const SizedBox(height: 8),
+                mileageBox,
+              ] else
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 5, child: plateBox),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 6, child: mileageBox),
+                    ],
+                  ),
+                ),
+
+              // แถวล่าง: ข้อมูลอ้างอิงด่วน (แรงดันลมยาง & เชื้อเพลิงหลัก) + ปุ่มแก้ไขข้อมูลรถ
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFF1F5F9)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 5,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (psi != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.tire_repair_rounded,
+                                  size: 14.5,
+                                  color: colors.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'ลมยาง ${psi.front}/${psi.rearSolo} PSI',
+                                  style: const TextStyle(
+                                    fontSize: 11.8,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (fuelType.isNotEmpty)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.local_gas_station_outlined,
+                                  size: 14.5,
+                                  color: colors.primary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  fuelType,
+                                  style: const TextStyle(
+                                    fontSize: 11.8,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (psi == null && fuelType.isEmpty)
+                            const Text(
+                              'ข้อมูลรถจักรยานยนต์คันที่เลือก',
+                              style: TextStyle(
+                                fontSize: 11.8,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(9),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: () => _openEditSelectedMoto(moto),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5.5,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: colors.primary.withValues(alpha: 0.28),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 13.5,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'แก้ไขรถ',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildLiveOilPriceCard(
+    AppColors colors,
+    Map<String, dynamic>? selectedMoto,
+  ) {
+    final motoFuel = (selectedMoto?['fuelType'] ?? '').toString().trim();
+    final baseFuels = <String>[
+      'แก๊สโซฮอล์ 95',
+      'แก๊สโซฮอล์ 91',
+      'E20',
+      'เบนซิน 95',
+    ];
+    if (motoFuel.isNotEmpty && !baseFuels.contains(motoFuel)) {
+      baseFuels[baseFuels.length - 1] = motoFuel;
+    }
+
+    // จัดลำดับให้เชื้อเพลิงหลักของรถคันที่เลือกขึ้นเป็นช่องแรกเสมอ
+    final orderedFuels = <String>[
+      if (motoFuel.isNotEmpty && baseFuels.contains(motoFuel)) motoFuel,
+      ...baseFuels.where((f) => f != motoFuel),
+    ];
+
+    final stationColor = _oilStation.brandColor;
+    final snap = _oilSnapshot;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: stationColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.local_gas_station_rounded,
+                  size: 19,
+                  color: stationColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'ราคาน้ำมันวันนี้',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1E293B),
+                      ),
+                    ),
+                    Text(
+                      snap != null
+                          ? 'อัปเดต ${snap.dateLabel}${snap.isFromCache ? ' (แคชล่าสุด)' : ''}'
+                          : (_loadingOilPrices
+                                ? 'กำลังโหลดราคาน้ำมันล่าสุด...'
+                                : 'แตะปุ่มรีเฟรชเพื่อดึงราคาล่าสุด'),
+                      style: const TextStyle(
+                        fontSize: 11.2,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<ThaiFuelStation>(
+                tooltip: 'เลือกสถานีบริการน้ำมัน',
+                onSelected: (st) => _changeOilStation(st, motoFuel),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                itemBuilder: (_) => ThaiFuelStation.values.map((st) {
+                  final isSelected = st == _oilStation;
+                  return PopupMenuItem<ThaiFuelStation>(
+                    value: st,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: st.brandColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            st.labelTh,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (isSelected)
+                          Icon(
+                            Icons.check_rounded,
+                            size: 17,
+                            color: colors.primary,
+                          ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: stationColor.withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: stationColor.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: stationColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _oilStation.labelTh,
+                        style: TextStyle(
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w700,
+                          color: stationColor,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: stationColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loadingOilPrices && snap == null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                color: colors.primary,
+                backgroundColor: colors.primary.withValues(alpha: 0.1),
+              ),
+            )
+          else if (snap == null)
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _loadOilPrices(forceRefresh: true),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 16,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'ไม่สามารถโหลดราคาน้ำมันได้ • แตะเพื่อลองใหม่',
+                      style: TextStyle(
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final bool singleCol = constraints.maxWidth < 290;
+                final double tileWidth = singleCol
+                    ? constraints.maxWidth
+                    : (constraints.maxWidth - 10) / 2;
+
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: orderedFuels.take(4).map((fuel) {
+                    final price = snap.priceFor(_oilStation, fuel);
+                    final diffTomorrow = snap.tomorrowDiffByFuelType[fuel];
+                    final isBikeFuel = motoFuel.isNotEmpty && fuel == motoFuel;
+
+                    return SizedBox(
+                      width: tileWidth,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isBikeFuel
+                              ? colors.primary.withValues(alpha: 0.06)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isBikeFuel
+                                ? colors.primary.withValues(alpha: 0.3)
+                                : const Color(0xFFE2E8F0),
+                            width: isBikeFuel ? 1.3 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    fuel,
+                                    style: TextStyle(
+                                      fontSize: 11.8,
+                                      fontWeight: isBikeFuel
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      color: isBikeFuel
+                                          ? colors.primary
+                                          : const Color(0xFF475569),
+                                    ),
+                                  ),
+                                ),
+                                if (isBikeFuel)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5.5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.primary.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'รถคุณ',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.primary,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  price != null
+                                      ? price.toStringAsFixed(2)
+                                      : '-',
+                                  style: TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: isBikeFuel
+                                        ? colors.primary
+                                        : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Text(
+                                  '฿/ลิตร',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                                if (diffTomorrow != null &&
+                                    diffTomorrow != 0) ...[
+                                  const Spacer(),
+                                  Text(
+                                    '${diffTomorrow > 0 ? '+' : ''}${diffTomorrow.toStringAsFixed(2)}',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: diffTomorrow < 0
+                                          ? const Color(0xFF059669)
+                                          : kDestructiveText,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+        ],
       ),
     );
   }
@@ -835,9 +1313,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           return Expanded(
             child: Padding(
-              padding: EdgeInsets.only(
-                right: filterVal < 2 ? 8.0 : 0,
-              ),
+              padding: EdgeInsets.only(right: filterVal < 2 ? 8.0 : 0),
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => setState(() => _selectedFilter = filterVal),
@@ -910,9 +1386,11 @@ class _HomeScreenState extends State<HomeScreen> {
         : (kmValB != null ? int.tryParse(kmValB.toString()) : null);
 
     final bool isOverdueA =
-        (dateA != null && dateA.isBefore(now)) || (kmA != null && currentKm > kmA);
+        (dateA != null && dateA.isBefore(now)) ||
+        (kmA != null && currentKm > kmA);
     final bool isOverdueB =
-        (dateB != null && dateB.isBefore(now)) || (kmB != null && currentKm > kmB);
+        (dateB != null && dateB.isBefore(now)) ||
+        (kmB != null && currentKm > kmB);
 
     // 1. รายการที่เลยกำหนด (Overdue) ต้องอยู่ก่อนรายการที่ยังไม่เลยกำหนดเสมอ
     if (isOverdueA && !isOverdueB) return -1;
@@ -1000,22 +1478,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   _selectedFilter == 1
                       ? Icons.description_outlined
                       : _selectedFilter == 2
-                          ? Icons.construction_outlined
-                          : Icons.timeline_rounded,
+                      ? Icons.construction_outlined
+                      : Icons.timeline_rounded,
                   size: 18,
                   color: _selectedFilter == 1
                       ? colors.docBadge
                       : _selectedFilter == 2
-                          ? colors.serviceBadge
-                          : colors.primary,
+                      ? colors.serviceBadge
+                      : colors.primary,
                 ),
                 const SizedBox(width: 8),
                 Text(
                   _selectedFilter == 1
                       ? 'เอกสาร'
                       : _selectedFilter == 2
-                          ? 'งานบริการ'
-                          : 'ไทม์ไลน์แจ้งเตือน',
+                      ? 'งานบริการ'
+                      : 'ไทม์ไลน์แจ้งเตือน',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
@@ -1024,8 +1502,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const Spacer(),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
                   decoration: BoxDecoration(
                     color: colors.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(8),
@@ -1088,13 +1568,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final bool kmOverdue = kmLeft != null && kmLeft < 0;
     final bool isOverdue = dayOverdue || kmOverdue;
 
-    final bool dayUrgent =
-        daysLeft != null && daysLeft >= 0 && daysLeft <= 7;
+    final bool dayUrgent = daysLeft != null && daysLeft >= 0 && daysLeft <= 7;
     final bool kmUrgent = kmLeft != null && kmLeft >= 0 && kmLeft <= 300;
     final bool isUrgent = dayUrgent || kmUrgent;
 
-    final bool dayWarn =
-        daysLeft != null && daysLeft > 7 && daysLeft <= 30;
+    final bool dayWarn = daysLeft != null && daysLeft > 7 && daysLeft <= 30;
     final bool kmWarn = kmLeft != null && kmLeft > 300 && kmLeft <= 1000;
     final bool isWarning = dayWarn || kmWarn;
 
@@ -1237,10 +1715,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                     vertical: 2.5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: categoryColor.withValues(alpha: 0.08),
+                                    color: categoryColor.withValues(
+                                      alpha: 0.08,
+                                    ),
                                     borderRadius: BorderRadius.circular(6),
                                     border: Border.all(
-                                      color: categoryColor.withValues(alpha: 0.2),
+                                      color: categoryColor.withValues(
+                                        alpha: 0.2,
+                                      ),
                                       width: 0.8,
                                     ),
                                   ),

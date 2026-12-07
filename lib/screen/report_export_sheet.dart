@@ -14,11 +14,7 @@ import '../line_notification_service.dart';
 import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
 
-enum ReportExportScope {
-  month,
-  year,
-  allTime,
-}
+enum ReportExportScope { month, year, allTime }
 
 class ReportExportForecastItem {
   final String title;
@@ -180,7 +176,8 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
   double _extractCost(Map<String, dynamic> item) {
     final dynamic c = item['cost'] ?? item['price'];
     if (c is num) return c.toDouble();
-    if (c is String) return double.tryParse(c.replaceAll(',', '').trim()) ?? 0.0;
+    if (c is String)
+      return double.tryParse(c.replaceAll(',', '').trim()) ?? 0.0;
     return 0.0;
   }
 
@@ -280,7 +277,9 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
     if (fuelLogs.isEmpty) return null;
 
     final validLogs = fuelLogs
-        .where((it) => _extractMileage(it) != null && _extractLiters(it) != null)
+        .where(
+          (it) => _extractMileage(it) != null && _extractLiters(it) != null,
+        )
         .toList();
     if (validLogs.length >= 2) {
       final firstKm = _extractMileage(validLogs.first)!;
@@ -302,7 +301,11 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       final delta = (it['distance_delta'] as num?)?.toDouble();
       final liters = _extractLiters(it);
       final full = it['is_full_tank'] != false;
-      if (full && delta != null && delta >= 10 && liters != null && liters > 0) {
+      if (full &&
+          delta != null &&
+          delta >= 10 &&
+          liters != null &&
+          liters > 0) {
         sumDelta += delta;
         sumLiters += liters;
       }
@@ -548,10 +551,8 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       final extraParts = <String>[
         if ((it['fuel_type'] ?? '').toString().trim().isNotEmpty)
           'ชนิด: ${it['fuel_type']}',
-        if ((it['spec'] ?? '').toString().trim().isNotEmpty)
-          '${it['spec']}',
-        if ((it['note'] ?? '').toString().trim().isNotEmpty)
-          '${it['note']}',
+        if ((it['spec'] ?? '').toString().trim().isNotEmpty) '${it['spec']}',
+        if ((it['note'] ?? '').toString().trim().isNotEmpty) '${it['note']}',
         if ((it['detail'] ?? '').toString().trim().isNotEmpty)
           '${it['detail']}',
       ];
@@ -617,30 +618,22 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       await file.writeAsBytes(utf8.encode(csvContent), flush: true);
 
       try {
-        await Share.shareXFiles(
-          [XFile(file.path, mimeType: 'text/csv')],
-          subject: 'รายงานค่าใช้จ่ายรถ (${stats.periodTitle})',
-        );
+        await Share.shareXFiles([
+          XFile(file.path, mimeType: 'text/csv'),
+        ], subject: 'รายงานค่าใช้จ่ายรถ (${stats.periodTitle})');
       } on MissingPluginException {
         if (!mounted) return;
         Navigator.pop(context);
         messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'สร้างไฟล์ CSV แล้ว (${file.path}) — กรุณาปิดแอปแล้วรันใหม่ 1 ครั้งเพื่อเปิดเมนูแชร์ไฟล์ของระบบ',
-            ),
-            behavior: SnackBarBehavior.floating,
+          buildAppCardSnackBar(
+            'สร้างไฟล์ CSV แล้ว (${file.path}) — กรุณาปิดแอปแล้วรันใหม่ 1 ครั้งเพื่อเปิดเมนูแชร์ไฟล์ของระบบ',
           ),
         );
         return;
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(
-          content: Text('ไม่สามารถสร้างไฟล์ CSV ได้: $e'),
-          backgroundColor: const Color(0xFFDC2626),
-          behavior: SnackBarBehavior.floating,
-        ),
+        buildAppCardSnackBar('ไม่สามารถสร้างไฟล์ CSV ได้: $e', isError: true),
       );
     } finally {
       if (mounted) setState(() => _busyAction = null);
@@ -654,8 +647,9 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
     setState(() => _busyAction = 'png');
     try {
       await Future<void>.delayed(const Duration(milliseconds: 24));
-      final boundary = _previewBoundaryKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
+      final boundary =
+          _previewBoundaryKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
       if (boundary == null) {
         throw Exception('ไม่พบการ์ดตัวอย่างสำหรับบันทึกรูปภาพ');
       }
@@ -674,30 +668,22 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       await file.writeAsBytes(pngBytes, flush: true);
 
       try {
-        await Share.shareXFiles(
-          [XFile(file.path, mimeType: 'image/png')],
-          subject: 'สรุปค่าใช้จ่ายรถ (${stats.periodTitle})',
-        );
+        await Share.shareXFiles([
+          XFile(file.path, mimeType: 'image/png'),
+        ], subject: 'สรุปค่าใช้จ่ายรถ (${stats.periodTitle})');
       } on MissingPluginException {
         if (!mounted) return;
         Navigator.pop(context);
         messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'บันทึกรูปภาพ PNG แล้ว (${file.path}) — กรุณาปิดแอปแล้วรันใหม่ 1 ครั้งเพื่อเปิดเมนูแชร์รูปภาพ',
-            ),
-            behavior: SnackBarBehavior.floating,
+          buildAppCardSnackBar(
+            'บันทึกรูปภาพ PNG แล้ว (${file.path}) — กรุณาปิดแอปแล้วรันใหม่ 1 ครั้งเพื่อเปิดเมนูแชร์รูปภาพ',
           ),
         );
         return;
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(
-          content: Text('ไม่สามารถส่งออกรูปภาพได้: $e'),
-          backgroundColor: const Color(0xFFDC2626),
-          behavior: SnackBarBehavior.floating,
-        ),
+        buildAppCardSnackBar('ไม่สามารถส่งออกรูปภาพได้: $e', isError: true),
       );
     } finally {
       if (mounted) setState(() => _busyAction = null);
@@ -716,11 +702,9 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       if (!mounted) return;
       Navigator.pop(context);
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'ยังไม่ได้เชื่อมบัญชี LINE — คัดลอกข้อความสรุปให้แทนแล้ว (เชื่อมต่อได้ที่หน้าตั้งค่า)',
-          ),
-          behavior: SnackBarBehavior.floating,
+        buildAppCardSnackBar(
+          'ยังไม่ได้เชื่อมบัญชี LINE — คัดลอกข้อความสรุปให้แทนแล้ว (เชื่อมต่อได้ที่หน้าตั้งค่า)',
+          isWarning: true,
         ),
       );
       return;
@@ -729,8 +713,8 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
     setState(() => _busyAction = 'line');
     try {
       final fmt = NumberFormat('#,##0');
-      final topExpenseText = (stats.topExpenseName != null &&
-              stats.topExpenseCost > 0)
+      final topExpenseText =
+          (stats.topExpenseName != null && stats.topExpenseCost > 0)
           ? '${stats.topExpenseName} (฿${fmt.format(stats.topExpenseCost)})'
           : null;
 
@@ -766,16 +750,11 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
       if (!mounted) return;
       Navigator.pop(context);
       messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            ok
-                ? 'ส่งการ์ดรายงานสรุปเข้า LINE เรียบร้อยแล้ว'
-                : 'ส่งเข้า LINE ไม่สำเร็จ กรุณาลองคัดลอกข้อความแทน',
-          ),
-          backgroundColor: ok
-              ? const Color(0xFF06C755)
-              : const Color(0xFFDC2626),
-          behavior: SnackBarBehavior.floating,
+        buildAppCardSnackBar(
+          ok
+              ? 'ส่งการ์ดรายงานสรุปเข้า LINE เรียบร้อยแล้ว'
+              : 'ส่งเข้า LINE ไม่สำเร็จ กรุณาลองคัดลอกข้อความแทน',
+          isError: !ok,
         ),
       );
     } finally {
@@ -791,9 +770,8 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
     if (!mounted) return;
     Navigator.pop(context);
     messenger.showSnackBar(
-      SnackBar(
-        content: Text('คัดลอกรายงานสรุป (${stats.periodTitle}) เรียบร้อยแล้ว'),
-        behavior: SnackBarBehavior.floating,
+      buildAppCardSnackBar(
+        'คัดลอกรายงานสรุป (${stats.periodTitle}) เรียบร้อยแล้ว',
       ),
     );
   }
@@ -914,8 +892,9 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
                           child: _buildScopeSegment(
                             label: 'รายเดือน ($monthTabLabel)',
                             selected: _scope == ReportExportScope.month,
-                            onTap: () =>
-                                setState(() => _scope = ReportExportScope.month),
+                            onTap: () => setState(
+                              () => _scope = ReportExportScope.month,
+                            ),
                           ),
                         ),
                         Expanded(
@@ -1467,9 +1446,7 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: accentColor.withValues(alpha: 0.28),
-          ),
+          border: Border.all(color: accentColor.withValues(alpha: 0.28)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1510,10 +1487,7 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colors.textSecondary,
-                    ),
+                    style: TextStyle(fontSize: 11, color: colors.textSecondary),
                   ),
                 ],
               ),

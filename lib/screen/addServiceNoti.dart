@@ -1,13 +1,16 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+
+import '../input_hint_helper.dart';
 import '../moto_provider.dart';
 import '../motorcycle_catalog_model.dart';
 import '../notification_service.dart';
 import '../reminder_helper.dart';
 import '../theme/app_theme.dart';
+import 'uiverse_loader.dart';
 
 class AddServiceNotificationScreen extends StatefulWidget {
   final String motoId;
@@ -35,6 +38,7 @@ class _AddServiceNotificationScreenState
   final _formKey = GlobalKey<FormState>();
   final _customServiceCtrl = TextEditingController();
   final _customPartSpecCtrl = TextEditingController();
+  final _priceCtrl = TextEditingController();
 
   bool _loading = false;
   bool _loadingCatalog = false;
@@ -45,6 +49,7 @@ class _AddServiceNotificationScreenState
   bool get _isEditMode => _effectiveDocPath != null;
 
   MotoMaintenanceProfile? _profile;
+  String? _motoBrand;
   String? _motoVariant;
   int _motoDistance = 0;
 
@@ -52,10 +57,20 @@ class _AddServiceNotificationScreenState
   MaintenancePart? _matchedPart;
   PartOption? _selectedOption;
   bool _useCustomPartSpec = false;
+  bool _isEnabled = true;
 
-  double? _selectedPrice;
   DateTime? _selectedExpiryDate;
   int? _selectedKm;
+
+  double? get _predictedPrice {
+    return InputHintHelper.resolvePredictedPrice(
+      isDoc: false,
+      rawType: _effectiveServiceName,
+      partId: _matchedPart?.partId,
+      optionPrice: !_useCustomPartSpec ? _selectedOption?.estimatedPrice : null,
+      partPrice: _matchedPart?.estimatedPrice,
+    );
+  }
 
   bool get _isCustomService => _selectedServiceType == _kCustomServiceSentinel;
 
@@ -95,10 +110,16 @@ class _AddServiceNotificationScreenState
     if (widget.existingData != null) {
       final data = widget.existingData!;
       _selectedServiceType = data['type']?.toString();
-      _selectedPrice = (data['price'] as num?)?.toDouble();
+      if (data['is_custom_price'] == true && data['price'] is num) {
+        final p = (data['price'] as num).toDouble();
+        _priceCtrl.text = p == p.roundToDouble()
+            ? p.toStringAsFixed(0)
+            : p.toStringAsFixed(2);
+      }
       _selectedKm = (data['next_km'] as num?)?.toInt();
       final Timestamp? ts = data['expiry_date'] as Timestamp?;
       _selectedExpiryDate = ts?.toDate();
+      _isEnabled = data['is_enabled'] != false;
       final savedOpt = data['selected_option']?.toString();
       if (savedOpt != null && savedOpt.isNotEmpty) {
         _customPartSpecCtrl.text = savedOpt;
@@ -111,6 +132,7 @@ class _AddServiceNotificationScreenState
   void dispose() {
     _customServiceCtrl.dispose();
     _customPartSpecCtrl.dispose();
+    _priceCtrl.dispose();
     super.dispose();
   }
 
@@ -147,6 +169,7 @@ class _AddServiceNotificationScreenState
       }
 
       if (motoMap != null) {
+        _motoBrand = motoMap['brand']?.toString();
         _motoVariant = motoMap['variant']?.toString();
         _motoDistance = (motoMap['distance'] as num?)?.toInt() ?? 0;
         final profile = await provider.fetchProfileForMotoMap(motoMap);
@@ -247,7 +270,6 @@ class _AddServiceNotificationScreenState
     setState(() {
       _useCustomPartSpec = false;
       _selectedOption = opt;
-      _selectedPrice = opt?.estimatedPrice ?? part.estimatedPrice;
       _selectedKm = part.calculateNextKm(
         _motoDistance,
         selectedOption: opt,
@@ -335,16 +357,25 @@ class _AddServiceNotificationScreenState
           _detectedDocPath = existingDoc.reference.path;
           _selectedOption = savedOpt;
           _useCustomPartSpec = isCustomSpec;
-          _selectedPrice = (data['price'] as num?)?.toDouble();
+          _isEnabled = data['is_enabled'] != false;
+          if (data['is_custom_price'] == true && data['price'] is num) {
+            final p = (data['price'] as num).toDouble();
+            _priceCtrl.text = p == p.roundToDouble()
+                ? p.toStringAsFixed(0)
+                : p.toStringAsFixed(2);
+          } else {
+            _priceCtrl.clear();
+          }
           _selectedKm = (data['next_km'] as num?)?.toInt();
           _selectedExpiryDate = ts?.toDate();
         });
       } else {
         setState(() {
           _detectedDocPath = null;
-          _selectedPrice = null;
+          _priceCtrl.clear();
           _selectedKm = null;
           _selectedExpiryDate = null;
+          _isEnabled = true;
         });
         _applyRecommendedDefaults(matched);
       }
@@ -356,71 +387,116 @@ class _AddServiceNotificationScreenState
     }
   }
 
-  Future<void> _selectPrice() async {
-    final controller = TextEditingController(
-      text: _selectedPrice?.toStringAsFixed(0),
-    );
-    final double? result = await showDialog<double?>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ระบุราคาประเมิน'),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            hintText: 'โปรดใส่ราคา',
-            suffixText: 'บาท',
-          ),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('ยกเลิก'),
-          ),
-          TextButton(
-            onPressed: () {
-              final parsed = double.tryParse(controller.text.trim());
-              Navigator.of(ctx).pop(parsed);
-            },
-            child: const Text('ตกลง'),
-          ),
-        ],
-      ),
-    );
-    if (result != null && mounted) {
-      setState(() => _selectedPrice = result);
-    }
-  }
-
   Future<void> _selectKm() async {
     final controller = TextEditingController(text: _selectedKm?.toString());
+    String? errorText;
+    final kmHint = InputHintHelper.nextKmHint(
+      baseKm: _motoDistance,
+      intervalKm: _useCustomPartSpec
+          ? _matchedPart?.intervalKm
+          : (_selectedOption?.intervalKm ?? _matchedPart?.intervalKm),
+    );
+    final colors = context.read<ThemeProvider>().colors;
+
     final int? result = await showDialog<int?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ระยะที่ต้องดูแลครั้งถัดไป'),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            hintText: 'ไมล์ปัจจุบัน $_motoDistance กม.',
-            suffixText: 'กม.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
-          autofocus: true,
+          title: const Text(
+            'ระยะที่ต้องดูแลครั้งถัดไป',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.speed_rounded, size: 16, color: colors.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'ไมล์ปัจจุบัน: ${NumberFormat('#,###').format(_motoDistance)} กม.',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                inputFormatters: AppInputFormatters.digitsOnly(maxDigits: 6),
+                decoration: InputDecoration(
+                  hintText: kmHint,
+                  suffixText: 'กม.',
+                  errorText: errorText,
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                autofocus: true,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('ยกเลิก'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final raw = controller.text.trim();
+                final parsed = int.tryParse(raw);
+                if (parsed == null || parsed <= _motoDistance) {
+                  setDialogState(
+                    () => errorText =
+                        'ต้องมากกว่าไมล์ปัจจุบัน (${NumberFormat('#,###').format(_motoDistance)} กม.)',
+                  );
+                  return;
+                }
+                if (parsed > _motoDistance + 100000) {
+                  setDialogState(
+                    () => errorText = 'ระยะรอบถัดไปห่างเกินความเป็นจริง',
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(parsed);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: colors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text('ตกลง'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('ยกเลิก'),
-          ),
-          TextButton(
-            onPressed: () {
-              final parsed = int.tryParse(controller.text.trim());
-              Navigator.of(ctx).pop(parsed);
-            },
-            child: const Text('ตกลง'),
-          ),
-        ],
       ),
     );
     if (result != null && mounted) {
@@ -429,11 +505,19 @@ class _AddServiceNotificationScreenState
   }
 
   Future<void> _selectExpiryDate() async {
+    final now = DateTime.now();
+    final minDate = DateTime(now.year - 1, 1, 1);
+    final maxDate = DateTime(now.year + 10, 12, 31);
+    final rawInit = _selectedExpiryDate ?? now.add(const Duration(days: 90));
+    final safeInit = rawInit.isBefore(minDate)
+        ? minDate
+        : (rawInit.isAfter(maxDate) ? maxDate : rawInit);
+
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: _selectedExpiryDate ?? DateTime.now(),
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2101),
+      initialDate: safeInit,
+      firstDate: minDate,
+      lastDate: maxDate,
     );
     if (picked != null && mounted) {
       setState(() => _selectedExpiryDate = picked);
@@ -465,14 +549,22 @@ class _AddServiceNotificationScreenState
 
     try {
       final optLabel = _effectiveOptionLabel;
+      final String rawPriceText = _priceCtrl.text.trim();
+      final bool hasCustomPrice = rawPriceText.isNotEmpty;
+      final double? resolvedPrice = hasCustomPrice
+          ? double.tryParse(rawPriceText)
+          : _predictedPrice;
+
       final notificationData = <String, dynamic>{
         'type': serviceName,
         'category': 'บริการ',
-        'price': _selectedPrice,
+        'price': resolvedPrice,
+        'is_custom_price': hasCustomPrice,
         'next_km': _selectedKm,
         'expiry_date': _selectedExpiryDate != null
             ? Timestamp.fromDate(_selectedExpiryDate!)
             : null,
+        'is_enabled': _isEnabled,
         if (!_isCustomService && _matchedPart != null)
           'part_id': _matchedPart!.partId,
         if (!_isCustomService && _matchedPart != null)
@@ -525,26 +617,15 @@ class _AddServiceNotificationScreenState
     final serviceName = _effectiveServiceName;
     if (docPath == null && serviceName == null) return;
 
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ยืนยันการลบ'),
-        content: Text('ต้องการลบรายการ "${serviceName ?? ''}" นี้ใช่ไหม?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('ยกเลิก'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('ลบ'),
-          ),
-        ],
-      ),
+    final confirm = await showAppDeleteConfirmDialog(
+      context,
+      title: 'ยืนยันการลบการแจ้งเตือน',
+      message:
+          'ต้องการลบรายการแจ้งเตือน "${serviceName ?? 'บริการนี้'}" ออกจากตารางการดูแลรถใช่หรือไม่?',
+      confirmLabel: 'ลบรายการแจ้งเตือน',
     );
 
-    if (confirm != true) return;
+    if (!confirm) return;
 
     setState(() => _loading = true);
     try {
@@ -599,13 +680,224 @@ class _AddServiceNotificationScreenState
 
   void _showSnackBar(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      showAppToast(context, message);
     }
   }
 
-  Widget _buildDropdown() {
+  InputDecoration _modernInputDecoration(
+    AppColors colors, {
+    String? labelText,
+    String? hintText,
+    String? suffixText,
+    Widget? prefixIcon,
+  }) {
+    return InputDecoration(
+      labelText: labelText,
+      hintText: hintText,
+      suffixText: suffixText,
+      prefixIcon: prefixIcon,
+      filled: true,
+      fillColor: const Color(0xFFF8FAFC),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: colors.primary, width: 1.5),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+    );
+  }
+
+  Widget _buildSectionCard({
+    required AppColors colors,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailingBadge,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: colors.serviceBadge.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 19, color: colors.serviceBadge),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        if (trailingBadge != null) trailingBadge,
+                      ],
+                    ),
+                    if (subtitle != null && subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMotoBannerCard(AppColors colors) {
+    final brand = _motoBrand ?? widget.motoLabel.split(' ').firstOrNull;
+    final kmFmt = NumberFormat('#,###').format(_motoDistance);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.18)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: colors.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: buildMotoBrandLogo(
+              brand,
+              size: 28,
+              fallbackColor: colors.primary,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.motoLabel,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'ไมล์ปัจจุบัน $kmFmt กม.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                    if (_motoVariant != null && _motoVariant!.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _motoVariant!,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildServiceDropdown(AppColors colors) {
     final choices = _serviceChoices;
     final safeValue = choices.contains(_selectedServiceType)
         ? _selectedServiceType
@@ -614,43 +906,14 @@ class _AddServiceNotificationScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              'รายการอะไหล่ / บริการ',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            if (_catalogParts.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.teal.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  'ตรงรุ่น ${_catalogParts.length} รายการ + พิมพ์เองได้',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.teal,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           key: ValueKey('srv_${choices.length}_$safeValue'),
           isExpanded: true,
           itemHeight: null,
           initialValue: safeValue,
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: Colors.grey[200],
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          decoration: _modernInputDecoration(
+            colors,
+            hintText: 'เลือกรายการอะไหล่หรือบริการ',
           ),
           items: choices.map((item) {
             final isCustomItem = item == _kCustomServiceSentinel;
@@ -668,10 +931,10 @@ class _AddServiceNotificationScreenState
                 child: Row(
                   children: [
                     if (isCustomItem) ...[
-                      const Icon(
+                      Icon(
                         Icons.edit_note_rounded,
                         size: 18,
-                        color: Colors.teal,
+                        color: colors.primary,
                       ),
                       const SizedBox(width: 8),
                     ] else if (part != null) ...[
@@ -681,16 +944,23 @@ class _AddServiceNotificationScreenState
                         color: Colors.grey[700],
                       ),
                       const SizedBox(width: 8),
+                    ] else ...[
+                      Icon(
+                        Icons.build_circle_outlined,
+                        size: 18,
+                        color: Colors.grey[600],
+                      ),
+                      const SizedBox(width: 8),
                     ],
                     Expanded(
                       child: Text(
                         item,
                         style: isCustomItem
-                            ? const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.teal,
+                            ? TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: colors.primary,
                               )
-                            : null,
+                            : const TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],
@@ -711,13 +981,17 @@ class _AddServiceNotificationScreenState
           const SizedBox(height: 12),
           TextFormField(
             controller: _customServiceCtrl,
-            decoration: InputDecoration(
+            inputFormatters: AppInputFormatters.singleLine(maxLength: 60),
+            onChanged: (_) => setState(() {}),
+            decoration: _modernInputDecoration(
+              colors,
               labelText: 'พิมพ์ชื่อรายการอะไหล่ / งานซ่อมเอง',
-              hintText: 'เช่น เปลี่ยนชามหน้าแต่ง, เปลี่ยนท่อ, เปลี่ยนหลอดไฟ LED...',
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+              hintText:
+                  'เช่น เปลี่ยนลูกปืนคอ, เปลี่ยนหลอดไฟ LED, เปลี่ยนชามหน้า',
+              prefixIcon: Icon(
+                Icons.handyman_outlined,
+                color: colors.primary,
+                size: 19,
               ),
             ),
             validator: (v) {
@@ -733,22 +1007,22 @@ class _AddServiceNotificationScreenState
   }
 
   Widget _buildFlexiblePartSpecCard(AppColors colors) {
+    final specHint = InputHintHelper.specHintForType(_effectiveServiceName);
     if (_isCustomService) {
-      return Container(
-        margin: const EdgeInsets.only(top: 12),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.teal.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.teal.withValues(alpha: 0.25)),
-        ),
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
         child: TextField(
           controller: _customPartSpecCtrl,
-          decoration: const InputDecoration(
-            isDense: true,
-            labelText: 'ระบุยี่ห้อ / รุ่นอะไหล่ทดแทนหรืออะไหล่แต่ง (ไม่บังคับ)',
-            hintText: 'เช่น โช้ค YSS, ชามแต่ง, หลอดไฟ Osram...',
-            border: OutlineInputBorder(),
+          inputFormatters: AppInputFormatters.singleLine(maxLength: 80),
+          decoration: _modernInputDecoration(
+            colors,
+            labelText: 'ยี่ห้อ / รุ่นอะไหล่ที่ใช้ (ไม่บังคับ)',
+            hintText: specHint,
+            prefixIcon: Icon(
+              Icons.inventory_2_outlined,
+              size: 19,
+              color: Colors.grey[600],
+            ),
           ),
         ),
       );
@@ -756,23 +1030,22 @@ class _AddServiceNotificationScreenState
 
     final part = _matchedPart;
     if (part == null) {
-      return Container(
-        margin: const EdgeInsets.only(top: 12),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.grey[100],
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.grey.shade300),
-        ),
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
         child: TextField(
           controller: _customPartSpecCtrl,
+          inputFormatters: AppInputFormatters.singleLine(maxLength: 80),
           onChanged: (v) =>
               setState(() => _useCustomPartSpec = v.trim().isNotEmpty),
-          decoration: const InputDecoration(
-            isDense: true,
+          decoration: _modernInputDecoration(
+            colors,
             labelText: 'ยี่ห้อ / รุ่นอะไหล่ที่ใช้ (ไม่บังคับ)',
-            hintText: 'พิมพ์ระบุยี่ห้ออะไหล่แท้ / อะไหล่เทียบ / อะไหล่แต่งได้อิสระ',
-            border: OutlineInputBorder(),
+            hintText: specHint,
+            prefixIcon: Icon(
+              Icons.inventory_2_outlined,
+              size: 19,
+              color: Colors.grey[600],
+            ),
           ),
         ),
       );
@@ -789,12 +1062,12 @@ class _AddServiceNotificationScreenState
         : 'มาตรฐานทุก $stepMonths เดือน';
 
     return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+        color: colors.primary.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -802,13 +1075,13 @@ class _AddServiceNotificationScreenState
           Row(
             children: [
               Icon(part.category.icon, size: 18, color: colors.primary),
-              const SizedBox(width: 6),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   '${part.category.labelTh} • $intervalLabel',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.8,
                     color: colors.primary,
                   ),
                 ),
@@ -819,18 +1092,26 @@ class _AddServiceNotificationScreenState
             const SizedBox(height: 6),
             Text(
               part.note,
-              style: TextStyle(fontSize: 12.5, color: Colors.grey[800]),
+              style: const TextStyle(
+                fontSize: 12.3,
+                color: Color(0xFF475569),
+                height: 1.4,
+              ),
             ),
           ],
           const SizedBox(height: 10),
           const Text(
-            'เลือกเกรดอะไหล่ (แท้ศูนย์ / อะไหล่ทดแทน / หรือพิมพ์ยี่ห้อเอง):',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            'เลือกเกรดอะไหล่ (แท้ศูนย์ / อะไหล่ทดแทน / หรือระบุเอง):',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF334155),
+            ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
-            runSpacing: 6,
+            runSpacing: 8,
             children: [
               ...part.supportedOptions.map((opt) {
                 final isSelected =
@@ -841,30 +1122,60 @@ class _AddServiceNotificationScreenState
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: isSelected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: isSelected
+                          ? colors.primary
+                          : const Color(0xFF334155),
                     ),
                   ),
                   selected: isSelected,
-                  selectedColor: colors.primary.withValues(alpha: 0.18),
+                  backgroundColor: Colors.white,
+                  selectedColor: colors.primary.withValues(alpha: 0.14),
+                  side: BorderSide(
+                    color: isSelected
+                        ? colors.primary
+                        : const Color(0xFFCBD5E1),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   onSelected: (_) {
                     _applyRecommendedDefaults(part, option: opt);
                   },
                 );
               }),
               ChoiceChip(
-                avatar: const Icon(Icons.edit_rounded, size: 15),
+                avatar: Icon(
+                  Icons.edit_rounded,
+                  size: 15,
+                  color: _useCustomPartSpec
+                      ? colors.primary
+                      : const Color(0xFF64748B),
+                ),
                 label: Text(
                   'ระบุยี่ห้อ / อะไหล่ทดแทนเอง',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: _useCustomPartSpec
-                        ? FontWeight.bold
-                        : FontWeight.normal,
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: _useCustomPartSpec
+                        ? colors.primary
+                        : const Color(0xFF334155),
                   ),
                 ),
                 selected: _useCustomPartSpec,
-                selectedColor: colors.primary.withValues(alpha: 0.2),
+                backgroundColor: Colors.white,
+                selectedColor: colors.primary.withValues(alpha: 0.14),
+                side: BorderSide(
+                  color: _useCustomPartSpec
+                      ? colors.primary
+                      : const Color(0xFFCBD5E1),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 onSelected: (_) {
                   setState(() {
                     _useCustomPartSpec = true;
@@ -874,17 +1185,19 @@ class _AddServiceNotificationScreenState
             ],
           ),
           if (_useCustomPartSpec) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             TextField(
               controller: _customPartSpecCtrl,
-              decoration: const InputDecoration(
+              inputFormatters: AppInputFormatters.singleLine(maxLength: 80),
+              decoration: InputDecoration(
                 isDense: true,
                 filled: true,
                 fillColor: Colors.white,
-                labelText: 'พิมพ์ยี่ห้อ / รุ่นอะไหล่ทดแทนที่ใช้จริง',
-                hintText:
-                    'เช่น ผ้าเบรก Bendix, น้ำมันเครื่อง Motul, สายพาน Gates...',
-                border: OutlineInputBorder(),
+                labelText: 'พิมพ์ยี่ห้อ / รุ่นอะไหล่ที่ใช้จริง',
+                hintText: specHint,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ],
@@ -893,40 +1206,100 @@ class _AddServiceNotificationScreenState
     );
   }
 
-  Widget _buildTappableField({
-    required String label,
-    required String value,
+  Widget _buildScheduleTile({
+    required AppColors colors,
+    required IconData icon,
+    required String title,
+    required String valueText,
+    required bool hasValue,
+    String? helperBadgeText,
     required VoidCallback onTap,
-    Widget? suffixIcon,
+    VoidCallback? onClear,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        InkWell(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.grey[200],
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.grey),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(value),
-                suffixIcon ??
-                    const Icon(Icons.edit, size: 18, color: Colors.grey),
-              ],
-            ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: hasValue
+                ? colors.primary.withValues(alpha: 0.4)
+                : const Color(0xFFE2E8F0),
           ),
         ),
-      ],
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, color: colors.primary, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 11.8,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    valueText,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: hasValue ? FontWeight.w800 : FontWeight.w500,
+                      color: hasValue
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                  if (helperBadgeText != null &&
+                      helperBadgeText.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      helperBadgeText,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (hasValue && onClear != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'ล้างค่า',
+                icon: const Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: Color(0xFF94A3B8),
+                ),
+                onPressed: onClear,
+              )
+            else
+              Icon(
+                Icons.edit_calendar_rounded,
+                size: 18,
+                color: Colors.grey[500],
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -934,163 +1307,301 @@ class _AddServiceNotificationScreenState
   Widget build(BuildContext context) {
     final colors = context.watch<ThemeProvider>().colors;
 
+    String? kmDiffHelper;
+    if (_selectedKm != null && _selectedKm! > _motoDistance) {
+      kmDiffHelper =
+          'อีก ${NumberFormat('#,###').format(_selectedKm! - _motoDistance)} กม. จากไมล์ปัจจุบัน';
+    }
+
+    String? dateDiffHelper;
+    if (_selectedExpiryDate != null) {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final target = DateTime(
+        _selectedExpiryDate!.year,
+        _selectedExpiryDate!.month,
+        _selectedExpiryDate!.day,
+      );
+      final diff = target.difference(today).inDays;
+      dateDiffHelper = diff >= 0
+          ? 'อีก $diff วันจะถึงกำหนด'
+          : 'เลยกำหนดมาแล้ว ${diff.abs()} วัน';
+    }
+
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(
         title: Text(
-          _isEditMode ? 'แก้ไขการแจ้งเตือน' : 'เพิ่มการแจ้งเตือนบริการ',
+          _isEditMode ? 'แก้ไขแจ้งเตือนบริการ' : 'เพิ่มแจ้งเตือนบริการ',
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
         ),
-        actions: [
-          if (_isEditMode)
-            IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.red),
-              tooltip: 'ลบรายการ',
-              onPressed: _deleteData,
-            ),
-        ],
+        centerTitle: true,
+        elevation: 0,
+        scrolledUnderElevation: 0,
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(child: UiverseLoader())
           : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (widget.motoLabel.isNotEmpty) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: colors.primary.withValues(alpha: 0.3),
+                      _buildMotoBannerCard(colors),
+                      const SizedBox(height: 14),
+                    ],
+                    if (_loadingCatalog) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: LinearProgressIndicator(
+                          backgroundColor: colors.primary.withValues(
+                            alpha: 0.1,
                           ),
+                          color: colors.primary,
+                          minHeight: 3,
                         ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.motorcycle, color: colors.primary),
-                            const SizedBox(width: 8),
-                            Expanded(
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    _buildSectionCard(
+                      colors: colors,
+                      icon: Icons.handyman_rounded,
+                      title: 'รายการอะไหล่ / บริการ',
+                      subtitle:
+                          'เลือกรายการตามตารางคู่มือรถ หรือพิมพ์ระบุงานซ่อมเอง',
+                      trailingBadge: _catalogParts.isNotEmpty
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.primary.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                               child: Text(
-                                '${widget.motoLabel}${_motoVariant != null && _motoVariant!.isNotEmpty ? ' • $_motoVariant' : ''} (ไมล์ $_motoDistance กม.)',
+                                'ตรงรุ่น ${_catalogParts.length} รายการ',
                                 style: TextStyle(
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
                                   color: colors.primary,
                                 ),
                               ),
+                            )
+                          : null,
+                      children: [
+                        _buildServiceDropdown(colors),
+                        if (_checkingExisting) ...[
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              backgroundColor: colors.primary.withValues(
+                                alpha: 0.1,
+                              ),
+                              color: colors.primary,
+                              minHeight: 3,
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    if (_loadingCatalog) ...[
-                      LinearProgressIndicator(
-                        backgroundColor: Colors.transparent,
-                        color: colors.primary,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    _buildDropdown(),
-                    if (_checkingExisting) ...[
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        backgroundColor: Colors.transparent,
-                        color: colors.primary,
-                      ),
-                    ],
-                    if (_selectedServiceType != null && _isEditMode) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.amber.shade50,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.amber.shade400),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.edit_note,
-                              color: Colors.amber.shade800,
-                              size: 20,
+                          ),
+                        ],
+                        if (_selectedServiceType != null && _isEditMode) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'พบข้อมูล "$_selectedServiceType" ในระบบแล้ว (โหมดแก้ไขข้อมูลเดิม)',
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFFBEB),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFFDE68A),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.edit_note_rounded,
+                                  color: Color(0xFFB45309),
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'พบข้อมูล "$_selectedServiceType" ในระบบแล้ว ระบบจะอัปเดตทับรายการเดิม',
+                                    style: const TextStyle(
+                                      color: Color(0xFF92400E),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_selectedServiceType != null)
+                          _buildFlexiblePartSpecCard(colors),
+                      ],
+                    ),
+                    if (_selectedServiceType != null) ...[
+                      const SizedBox(height: 14),
+                      _buildSectionCard(
+                        colors: colors,
+                        icon: Icons.notifications_active_outlined,
+                        title: 'กำหนดรอบดูแลถัดไปและงบประมาณ',
+                        subtitle:
+                            'ปรับแต่งเลขไมล์ วันครบกำหนด และราคาประเมินได้ตามต้องการ',
+                        children: [
+                          _buildScheduleTile(
+                            colors: colors,
+                            icon: Icons.speed_rounded,
+                            title: 'ระยะกิโลเมตรครบกำหนดถัดไป',
+                            valueText: _selectedKm == null
+                                ? 'แตะเพื่อระบุเลขไมล์รอบถัดไป'
+                                : '${NumberFormat('#,###').format(_selectedKm)} กม.',
+                            hasValue: _selectedKm != null,
+                            helperBadgeText: kmDiffHelper,
+                            onTap: _selectKm,
+                            onClear: _selectedExpiryDate != null
+                                ? () => setState(() => _selectedKm = null)
+                                : null,
+                          ),
+                          const SizedBox(height: 12),
+                          _buildScheduleTile(
+                            colors: colors,
+                            icon: Icons.calendar_month_rounded,
+                            title: 'วันครบกำหนดถัดไป',
+                            valueText: _selectedExpiryDate == null
+                                ? 'แตะเพื่อเลือกวันครบกำหนด'
+                                : DateFormat(
+                                    'dd/MM/yyyy',
+                                  ).format(_selectedExpiryDate!),
+                            hasValue: _selectedExpiryDate != null,
+                            helperBadgeText: dateDiffHelper,
+                            onTap: _selectExpiryDate,
+                            onClear: _selectedKm != null
+                                ? () =>
+                                      setState(() => _selectedExpiryDate = null)
+                                : null,
+                          ),
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _priceCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: AppInputFormatters.decimal(
+                              maxWholeDigits: 6,
+                              maxDecimalDigits: 2,
+                            ),
+                            decoration: _modernInputDecoration(
+                              colors,
+                              labelText: 'ประเมินราคาอะไหล่ / ค่าบริการ',
+                              hintText:
+                                  InputHintHelper.predictedPricePlaceholder(
+                                    _predictedPrice,
+                                  ),
+                              suffixText: 'บาท',
+                              prefixIcon: Icon(
+                                Icons.payments_outlined,
+                                color: colors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            validator: (v) {
+                              final trimmed = (v ?? '').trim();
+                              if (trimmed.isEmpty) return null;
+                              final parsed = double.tryParse(trimmed);
+                              if (parsed == null ||
+                                  parsed < 0 ||
+                                  parsed > 500000) {
+                                return 'กรุณากรอกราคา 0–500,000 บาท';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: SwitchListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 2,
+                              ),
+                              activeThumbColor: colors.primary,
+                              value: _isEnabled,
+                              onChanged: (v) => setState(() => _isEnabled = v),
+                              title: const Text(
+                                'เปิดรับการแจ้งเตือนรายการนี้',
                                 style: TextStyle(
-                                  color: Colors.amber.shade900,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.8,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1E293B),
+                                ),
+                              ),
+                              subtitle: const Text(
+                                'เตือนเมื่อใกล้ถึงระยะกิโลเมตรหรือวันครบกำหนดที่ตั้งไว้',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            '* ค่าเริ่มต้นคำนวณจากคู่มือรถรุ่นนี้โดยอัตโนมัติ คุณสามารถปรับแก้ได้อิสระทุกช่อง',
+                            style: TextStyle(
+                              fontSize: 11.8,
+                              color: colors.textSecondary,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                    if (_selectedServiceType != null)
-                      _buildFlexiblePartSpecCard(colors),
-                    const SizedBox(height: 16),
-                    if (_selectedServiceType != null) ...[
-                      _buildTappableField(
-                        label: 'ราคาประเมิน / ราคาอะไหล่จริง (ไม่บังคับ)',
-                        value: _selectedPrice == null
-                            ? 'โปรดใส่ราคา'
-                            : '${_selectedPrice!.toStringAsFixed(0)} บาท',
-                        onTap: _selectPrice,
-                      ),
-                      const SizedBox(height: 16),
-                      _buildTappableField(
-                        label: 'ระยะกิโลเมตรถัดไป (ปรับเองได้อิสระ)',
-                        value: _selectedKm == null
-                            ? 'โปรดใส่ระยะกิโลเมตร'
-                            : '${NumberFormat('#,###').format(_selectedKm)} กม.',
-                        onTap: _selectKm,
-                      ),
-                      const SizedBox(height: 16),
-                      _buildTappableField(
-                        label: 'วันครบกำหนดถัดไป (ปรับเองได้อิสระ)',
-                        value: _selectedExpiryDate == null
-                            ? 'เลือกวันครบกำหนด'
-                            : DateFormat(
-                                'dd/MM/yyyy',
-                              ).format(_selectedExpiryDate!),
-                        onTap: _selectExpiryDate,
-                        suffixIcon: const Icon(Icons.calendar_today),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        '* ค่าเริ่มต้นเป็นเพียงคำแนะนำตามคู่มือ คุณสามารถใช้อะไหล่ทดแทนและปรับราคา/ระยะทางเองได้ทุกช่อง',
-                        style: TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 22),
                       SizedBox(
                         width: double.infinity,
-                        child: ElevatedButton(
+                        child: ElevatedButton.icon(
                           onPressed: _saveData,
                           style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.all(16),
+                            minimumSize: const Size.fromHeight(52),
                             backgroundColor: colors.primary,
                             foregroundColor: Colors.white,
+                            elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          child: Text(
-                            _isEditMode ? 'บันทึกการแก้ไข' : 'บันทึกข้อมูล',
+                          icon: const Icon(Icons.check_circle_outline_rounded),
+                          label: Text(
+                            _isEditMode
+                                ? 'บันทึกการแก้ไข'
+                                : 'บันทึกการแจ้งเตือน',
                             style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
                       ),
+                      if (_isEditMode) ...[
+                        const SizedBox(height: 12),
+                        buildAppDestructiveButton(
+                          label: 'ลบรายการแจ้งเตือนบริการนี้',
+                          onPressed: _deleteData,
+                        ),
+                      ],
                     ],
                   ],
                 ),

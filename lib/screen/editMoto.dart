@@ -1,12 +1,17 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:moto/moto_provider.dart';
+import 'package:provider/provider.dart';
+
+import '../bigbike_catalog_data.dart';
 import '../motorcycle_catalog_model.dart';
+import '../notification_service.dart';
+import '../reminder_helper.dart';
 import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
+import 'uiverse_loader.dart';
 
 class EditMotoPage extends StatefulWidget {
   final String motoId;
@@ -33,7 +38,15 @@ class _EditMotoPageState extends State<EditMotoPage> {
   List<String> brands = [];
   List<String> models = [];
   List<String> years = [];
-  final fuelTypes = ['เบนซิน', 'แก๊สโซฮอล์', 'ดีเซล', 'ไฟฟ้า', 'อื่นๆ'];
+
+  List<String> get _supportedFuels {
+    final fromProfile = _profile?.specs?.thaiSupportedFuels ?? const [];
+    if (fromProfile.isNotEmpty) return fromProfile;
+    if (_loadingProfile && fuelType != null && fuelType!.trim().isNotEmpty) {
+      return [MotoSpecs.mapFuelNameToThai(fuelType!)];
+    }
+    return const [];
+  }
 
   MotoMaintenanceProfile? _profile;
   bool _loadingProfile = false;
@@ -92,7 +105,11 @@ class _EditMotoPageState extends State<EditMotoPage> {
 
   Future<void> _loadBrands() async {
     final snap = await FirebaseFirestore.instance.collection('motodata').get();
-    final list = snap.docs.map((d) => d.id).toList()..sort();
+    final set = <String>{
+      ...snap.docs.map((d) => d.id),
+      ...BuiltInBigBikeCatalog.brands,
+    };
+    final list = set.toList()..sort();
     if (!mounted) return;
     setState(() {
       brands = list;
@@ -105,7 +122,11 @@ class _EditMotoPageState extends State<EditMotoPage> {
         .doc(brandId)
         .collection('models')
         .get();
-    final list = snap.docs.map((d) => d.id).toList()..sort();
+    final set = <String>{
+      ...snap.docs.map((d) => d.id),
+      ...BuiltInBigBikeCatalog.modelsForBrand(brandId),
+    };
+    final list = set.toList()..sort();
     if (!mounted) return;
     setState(() {
       models = list;
@@ -121,7 +142,11 @@ class _EditMotoPageState extends State<EditMotoPage> {
         .doc(modelId)
         .collection('years')
         .get();
-    final list = snap.docs.map((d) => d.id).toList()..sort();
+    final set = <String>{
+      ...snap.docs.map((d) => d.id),
+      ...BuiltInBigBikeCatalog.yearsForModel(brandId, modelId),
+    };
+    final list = set.toList()..sort();
     if (!mounted) return;
     setState(() {
       years = list;
@@ -146,16 +171,21 @@ class _EditMotoPageState extends State<EditMotoPage> {
 
     if (!mounted) return;
     final variants = profile.specs?.variants ?? const [];
+    final thaiFuels = profile.specs?.thaiSupportedFuels ?? const [];
     setState(() {
       _profile = profile;
       _loadingProfile = false;
       if (variants.isEmpty) {
         variant = null;
-      } else if (preserveVariant != null && variants.contains(preserveVariant)) {
+      } else if (preserveVariant != null &&
+          variants.contains(preserveVariant)) {
         variant = preserveVariant;
       } else if (variant == null || !variants.contains(variant)) {
         variant = variants.first;
       }
+      fuelType = thaiFuels.isNotEmpty
+          ? MotoSpecs.normalizeLegacyFuelSelection(fuelType, thaiFuels)
+          : null;
     });
   }
 
@@ -198,6 +228,8 @@ class _EditMotoPageState extends State<EditMotoPage> {
       'variant': (variant != null && variant!.isNotEmpty)
           ? variant
           : FieldValue.delete(),
+      if (_profile?.specs != null) 'motoType': _profile!.specs!.motoTypeLabelTh,
+      if (_profile?.specs != null) 'engineCc': _profile!.specs!.engineCc,
       'fuelType': fuelType,
       'distance': int.tryParse(distanceCtrl.text.trim()) ?? 0,
       'plate': plateController.text.trim(),
@@ -220,6 +252,9 @@ class _EditMotoPageState extends State<EditMotoPage> {
         'brand': brand,
         'model': model,
         'year': year,
+        if (_profile?.specs != null)
+          'motoType': _profile!.specs!.motoTypeLabelTh,
+        if (_profile?.specs != null) 'engineCc': _profile!.specs!.engineCc,
         'fuelType': fuelType,
         'distance': int.tryParse(distanceCtrl.text.trim()) ?? 0,
         'plate': plateController.text.trim(),
@@ -248,16 +283,12 @@ class _EditMotoPageState extends State<EditMotoPage> {
         } catch (_) {}
 
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('บันทึกเรียบร้อย')));
+        showAppToast(context, 'บันทึกการแก้ไขข้อมูลรถเรียบร้อย');
         Navigator.pop(context, updatedMoto);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('บันทึกไม่สำเร็จ: $e')));
+        showAppToast(context, 'บันทึกไม่สำเร็จ: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -268,36 +299,25 @@ class _EditMotoPageState extends State<EditMotoPage> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ยืนยันการลบ'),
-        content: const Text(
-          'คุณต้องการลบรถคันนี้จริงหรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('ยกเลิก'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('ลบ', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
+    final confirm = await showAppDeleteConfirmDialog(
+      context,
+      title: 'ยืนยันการลบข้อมูลรถ',
+      message:
+          'ต้องการลบรถคันนี้พร้อมตารางแจ้งเตือน ประวัติการซ่อมบำรุง และบันทึกกิจกรรมทั้งหมดของรถคันนี้ใช่หรือไม่?\n\nการกระทำนี้ไม่สามารถย้อนกลับได้',
+      confirmLabel: 'ลบข้อมูลรถทั้งหมด',
     );
 
-    if (confirm != true) return;
+    if (!confirm) return;
 
     setState(() => _loading = true);
     try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('motos')
-          .doc(widget.motoId)
-          .delete();
+      final notiService = NotificationService();
+      await ReminderHelper.deleteMotoAndSubcollections(
+        uid: uid,
+        motoId: widget.motoId,
+        onClearDocNotification: notiService.clearScheduledKeys,
+        onClearEventNotification: notiService.cancelEventReminder,
+      );
 
       if (mounted) {
         try {
@@ -310,16 +330,12 @@ class _EditMotoPageState extends State<EditMotoPage> {
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('ลบข้อมูลรถเรียบร้อย')));
+        showAppToast(context, 'ลบข้อมูลรถและรายการย่อยทั้งหมดเรียบร้อย');
         Navigator.of(context).pop({'deleted': true, 'id': widget.motoId});
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('ลบไม่สำเร็จ: $e')));
+        showAppToast(context, 'ลบไม่สำเร็จ: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -331,6 +347,192 @@ class _EditMotoPageState extends State<EditMotoPage> {
     distanceCtrl.dispose();
     plateController.dispose();
     super.dispose();
+  }
+
+  InputDecoration _modernInputDecoration(
+    AppColors colors, {
+    required String labelText,
+    String? hintText,
+    String? helperText,
+    String? suffixText,
+    Widget? prefixIcon,
+  }) {
+    return InputDecoration(
+      labelText: labelText,
+      hintText: hintText,
+      helperText: helperText,
+      helperMaxLines: 2,
+      suffixText: suffixText,
+      prefixIcon: prefixIcon,
+      counterText: '',
+      filled: true,
+      fillColor: const Color(0xFFF8FAFC),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: colors.primary, width: 1.5),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+    );
+  }
+
+  Widget _buildSectionCard({
+    required AppColors colors,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 19, color: colors.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLivePreviewBanner(AppColors colors) {
+    final hasSelection = brand != null && brand!.isNotEmpty;
+    final titleText = hasSelection
+        ? [brand, model].where((e) => e != null && e.isNotEmpty).join(' ')
+        : 'แก้ไขข้อมูลรถจักรยานยนต์';
+    final platePreview = formatPlateWithProvince(
+      plateController.text,
+      plateProvince,
+    );
+    final subParts = <String>[
+      if (variant != null && variant!.isNotEmpty) variant!,
+      if (year != null && year!.isNotEmpty) 'ปี $year',
+      if (platePreview != '-') platePreview,
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.18)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 50,
+            height: 50,
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: colors.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: buildMotoBrandLogo(
+              brand,
+              size: 30,
+              fallbackColor: colors.primary,
+            ),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titleText,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subParts.isNotEmpty
+                      ? subParts.join(' • ')
+                      : 'อัปเดตข้อมูลรุ่นรถ เลขไมล์ปัจจุบัน และป้ายทะเบียน',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildSpecsPreviewCard(AppColors colors) {
@@ -348,12 +550,12 @@ class _EditMotoPageState extends State<EditMotoPage> {
     final psi = specs.tirePressurePsi;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+        color: colors.primary.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -366,33 +568,42 @@ class _EditMotoPageState extends State<EditMotoPage> {
                 child: Text(
                   'สเปคการดูแลประจำรุ่น (${specs.engineCc.toStringAsFixed(0)} cc)',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
                     color: colors.primary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
+              _specChip('ประเภท: ${specs.motoTypeLabelTh}'),
               _specChip('น้ำมันเครื่อง: $oilText'),
               if (gearOilMl != null) _specChip('เฟืองท้าย: $gearOilMl'),
               if (psi != null)
                 _specChip('ลมยาง หน้า ${psi.front} / หลัง ${psi.rearSolo} PSI'),
               _specChip(
-                specs.hasCoolant ? 'ระบายความร้อนด้วยน้ำ' : 'ระบายความร้อนด้วยอากาศ',
+                specs.hasCoolant
+                    ? 'ระบายความร้อนด้วยน้ำ'
+                    : 'ระบายความร้อนด้วยอากาศ',
               ),
+              if (specs.thaiSupportedFuels.isNotEmpty)
+                _specChip('รองรับ: ${specs.thaiSupportedFuels.join(', ')}'),
             ],
           ),
           if (specs.yearNote.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               'ℹ️ ${specs.yearNote}',
-              style: TextStyle(fontSize: 12, color: Colors.grey[800]),
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF475569),
+                height: 1.4,
+              ),
             ),
           ],
         ],
@@ -402,15 +613,19 @@ class _EditMotoPageState extends State<EditMotoPage> {
 
   Widget _specChip(String label) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.grey.shade300),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
       child: Text(
         label,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF334155),
+        ),
       ),
     );
   }
@@ -421,213 +636,375 @@ class _EditMotoPageState extends State<EditMotoPage> {
     final variants = _profile?.specs?.variants ?? const [];
 
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(
-        title: const Text('แก้ไขข้อมูลจักรยานยนต์'),
+        title: const Text(
+          'แก้ไขข้อมูลจักรยานยนต์',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+        ),
         centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'ลบรถ',
-            icon: const Icon(Icons.delete),
-            onPressed: _deleteMoto,
-          ),
-        ],
+        elevation: 0,
+        scrolledUnderElevation: 0,
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Padding(
-              padding: const EdgeInsets.all(24.0),
+          ? Center(child: UiverseLoader())
+          : SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               child: Form(
                 key: _formKey,
-                child: ListView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('brand_${brands.length}_$brand'),
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'ยี่ห้อ',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      initialValue: brands.contains(brand) ? brand : null,
-                      items: brands
-                          .map(
-                            (b) => DropdownMenuItem(value: b, child: Text(b)),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        setState(() {
-                          brand = v;
-                          model = null;
-                          year = null;
-                          variant = null;
-                          _profile = null;
-                          years = [];
-                        });
-                        if (v != null) _loadModels(v);
-                      },
-                      validator: (v) => v == null ? 'กรุณาเลือกยี่ห้อ' : null,
-                    ),
-                    const SizedBox(height: 16),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('model_${models.length}_$model'),
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'รุ่น',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      initialValue: models.contains(model) ? model : null,
-                      items: models
-                          .map(
-                            (m) => DropdownMenuItem(value: m, child: Text(m)),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        setState(() {
-                          model = v;
-                          year = null;
-                          variant = null;
-                          _profile = null;
-                        });
-                        if (v != null && brand != null) _loadYears(brand!, v);
-                      },
-                      validator: (v) => v == null ? 'กรุณาเลือกรุ่น' : null,
-                    ),
-                    const SizedBox(height: 16),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('year_${years.length}_$year'),
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'ปี',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      initialValue: years.contains(year) ? year : null,
-                      items: years
-                          .map(
-                            (y) => DropdownMenuItem(value: y, child: Text(y)),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        setState(() => year = v);
-                        if (v != null && brand != null && model != null) {
-                          _loadSelectedProfile(brand!, model!, v);
-                        }
-                      },
-                      validator: (v) => v == null ? 'กรุณาเลือกปี' : null,
-                    ),
-                    const SizedBox(height: 16),
-
-                    if (_loadingProfile) ...[
-                      LinearProgressIndicator(
-                        backgroundColor: Colors.transparent,
-                        color: colors.primary,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    if (variants.isNotEmpty) ...[
-                      DropdownButtonFormField<String>(
-                        key: ValueKey('variant_${variants.length}_$variant'),
-                        isExpanded: true,
-                        itemHeight: null,
-                        decoration: InputDecoration(
-                          labelText: 'รุ่นย่อย (ระบบเบรก / ระบบส่งกำลัง)',
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
+                    _buildLivePreviewBanner(colors),
+                    const SizedBox(height: 14),
+                    _buildSectionCard(
+                      colors: colors,
+                      icon: Icons.two_wheeler_rounded,
+                      title: 'ข้อมูลรุ่นรถจักรยานยนต์',
+                      subtitle: 'แก้ไขยี่ห้อ รุ่น ปีที่ผลิต หรือรุ่นย่อยของรถ',
+                      children: [
+                        DropdownButtonFormField<String>(
+                          key: ValueKey('brand_${brands.length}_$brand'),
+                          isExpanded: true,
+                          decoration: _modernInputDecoration(
+                            colors,
+                            labelText: 'ยี่ห้อรถจักรยานยนต์',
                           ),
+                          initialValue: brands.contains(brand) ? brand : null,
+                          items: brands
+                              .map(
+                                (b) => DropdownMenuItem(
+                                  value: b,
+                                  child: Row(
+                                    children: [
+                                      buildMotoBrandLogo(
+                                        b,
+                                        size: 22,
+                                        fallbackColor: colors.primary,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          b,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            setState(() {
+                              brand = v;
+                              model = null;
+                              year = null;
+                              variant = null;
+                              fuelType = null;
+                              _profile = null;
+                              years = [];
+                            });
+                            if (v != null) _loadModels(v);
+                          },
+                          validator: (v) =>
+                              v == null ? 'กรุณาเลือกยี่ห้อ' : null,
                         ),
-                        initialValue: variants.contains(variant)
-                            ? variant
-                            : null,
-                        items: variants
-                            .map(
-                              (vr) =>
-                                  DropdownMenuItem(value: vr, child: Text(vr)),
-                            )
-                            .toList(),
-                        onChanged: (v) => setState(() => variant = v),
-                        validator: (v) =>
-                            v == null ? 'กรุณาเลือกรุ่นย่อย' : null,
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
-                    if (_profile != null && !_profile!.isEmpty)
-                      _buildSpecsPreviewCard(colors),
-
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('fuel_$fuelType'),
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'ชนิดเชื้อเพลิง',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<String>(
+                          key: ValueKey('model_${models.length}_$model'),
+                          isExpanded: true,
+                          decoration: _modernInputDecoration(
+                            colors,
+                            labelText: 'รุ่นรถ',
+                            prefixIcon: Icon(
+                              Icons.directions_bike_rounded,
+                              color: colors.primary,
+                              size: 20,
+                            ),
+                          ),
+                          initialValue: models.contains(model) ? model : null,
+                          items: models
+                              .map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(
+                                    m,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            setState(() {
+                              model = v;
+                              year = null;
+                              variant = null;
+                              fuelType = null;
+                              _profile = null;
+                            });
+                            if (v != null && brand != null) {
+                              _loadYears(brand!, v);
+                            }
+                          },
+                          validator: (v) => v == null ? 'กรุณาเลือกรุ่น' : null,
                         ),
-                      ),
-                      initialValue: fuelTypes.contains(fuelType)
-                          ? fuelType
-                          : null,
-                      items: fuelTypes
-                          .map(
-                            (f) => DropdownMenuItem(value: f, child: Text(f)),
-                          )
-                          .toList(),
-                      onChanged: (v) => setState(() => fuelType = v),
-                      validator: (v) =>
-                          v == null ? 'กรุณาเลือกชนิดเชื้อเพลิง' : null,
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: distanceCtrl,
-                      maxLength: 9,
-                      decoration: InputDecoration(
-                        labelText: 'ระยะทาง (กม.)',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<String>(
+                          key: ValueKey('year_${years.length}_$year'),
+                          isExpanded: true,
+                          decoration: _modernInputDecoration(
+                            colors,
+                            labelText: 'ปีที่ผลิต (ค.ศ.)',
+                            prefixIcon: Icon(
+                              Icons.calendar_today_rounded,
+                              color: colors.primary,
+                              size: 19,
+                            ),
+                          ),
+                          initialValue: years.contains(year) ? year : null,
+                          items: years
+                              .map(
+                                (y) => DropdownMenuItem(
+                                  value: y,
+                                  child: Text(
+                                    y,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            setState(() => year = v);
+                            if (v != null && brand != null && model != null) {
+                              _loadSelectedProfile(brand!, model!, v);
+                            }
+                          },
+                          validator: (v) => v == null ? 'กรุณาเลือกปี' : null,
                         ),
-                      ),
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      validator: (v) =>
-                          v == null || v.isEmpty ? 'กรุณากรอกระยะทาง' : null,
+                        if (_loadingProfile) ...[
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              backgroundColor: colors.primary.withValues(
+                                alpha: 0.1,
+                              ),
+                              color: colors.primary,
+                              minHeight: 3,
+                            ),
+                          ),
+                        ],
+                        if (variants.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          DropdownButtonFormField<String>(
+                            key: ValueKey(
+                              'variant_${variants.length}_$variant',
+                            ),
+                            isExpanded: true,
+                            itemHeight: null,
+                            decoration: _modernInputDecoration(
+                              colors,
+                              labelText: 'รุ่นย่อย (ระบบเบรก / ระบบส่งกำลัง)',
+                              prefixIcon: Icon(
+                                Icons.tune_rounded,
+                                color: colors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            initialValue: variants.contains(variant)
+                                ? variant
+                                : null,
+                            items: variants
+                                .map(
+                                  (vr) => DropdownMenuItem(
+                                    value: vr,
+                                    child: Text(
+                                      vr,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) => setState(() => variant = v),
+                            validator: (v) =>
+                                v == null ? 'กรุณาเลือกรุ่นย่อย' : null,
+                          ),
+                        ],
+                        if (_profile != null && !_profile!.isEmpty)
+                          _buildSpecsPreviewCard(colors),
+                      ],
                     ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: plateController,
-                      maxLength: 15,
-                      decoration: InputDecoration(
-                        labelText: 'เลขป้ายทะเบียน (เช่น 1กข 1234)',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
+                    const SizedBox(height: 14),
+                    _buildSectionCard(
+                      colors: colors,
+                      icon: Icons.speed_rounded,
+                      title: 'ข้อมูลการใช้งานและป้ายทะเบียน',
+                      subtitle:
+                          'อัปเดตเชื้อเพลิงหลัก เลขไมล์ปัจจุบัน และป้ายทะเบียน',
+                      children: [
+                        Builder(
+                          builder: (context) {
+                            final supported = _supportedFuels;
+                            final validValue = supported.contains(fuelType)
+                                ? fuelType
+                                : null;
+                            return DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'fuel_${year}_${supported.join('|')}_$validValue',
+                              ),
+                              isExpanded: true,
+                              decoration: _modernInputDecoration(
+                                colors,
+                                labelText: 'เชื้อเพลิงหลัก',
+                                helperText: _profile == null && !_loadingProfile
+                                    ? 'กรุณาเลือกยี่ห้อ รุ่น และปีรถก่อน เพื่อดึงเชื้อเพลิงที่รถรองรับจริง'
+                                    : 'แสดงเฉพาะเชื้อเพลิงที่รถรุ่นนี้รองรับตามคู่มือ',
+                                prefixIcon: Icon(
+                                  Icons.local_gas_station_outlined,
+                                  color: colors.primary,
+                                  size: 20,
+                                ),
+                              ),
+                              hint: Text(
+                                _loadingProfile
+                                    ? 'กำลังดึงข้อมูลเชื้อเพลิงที่รองรับ...'
+                                    : (supported.isEmpty
+                                          ? 'เลือกรุ่นและปีรถก่อน'
+                                          : 'เลือกเชื้อเพลิงหลัก'),
+                              ),
+                              initialValue: validValue,
+                              items: supported
+                                  .map(
+                                    (f) => DropdownMenuItem<String>(
+                                      value: f,
+                                      child: Text(
+                                        f,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: supported.isEmpty
+                                  ? null
+                                  : (v) => setState(() => fuelType = v),
+                              validator: (v) =>
+                                  v == null ? 'กรุณาเลือกเชื้อเพลิงหลัก' : null,
+                            );
+                          },
                         ),
-                      ),
-                      keyboardType: TextInputType.text,
-                      validator: (v) => v == null || v.trim().isEmpty
-                          ? 'กรุณากรอกป้ายทะเบียน'
-                          : null,
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: distanceCtrl,
+                          maxLength: 6,
+                          decoration: _modernInputDecoration(
+                            colors,
+                            labelText: 'ระยะทางปัจจุบันบนหน้าปัด',
+                            hintText: 'เช่น 12500',
+                            suffixText: 'กม.',
+                            prefixIcon: Icon(
+                              Icons.speed_rounded,
+                              color: colors.primary,
+                              size: 20,
+                            ),
+                          ),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(6),
+                          ],
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'กรุณากรอกระยะทางปัจจุบัน';
+                            }
+                            final parsed = int.tryParse(v.trim());
+                            if (parsed == null ||
+                                parsed < 0 ||
+                                parsed > 999999) {
+                              return 'กรุณากรอกตัวเลขระยะทาง 0–999,999 กม.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: plateController,
+                          maxLength: 15,
+                          onChanged: (_) => setState(() {}),
+                          decoration: _modernInputDecoration(
+                            colors,
+                            labelText: 'เลขป้ายทะเบียน',
+                            hintText: 'เช่น 1กข 1234 หรือ กข 999',
+                            prefixIcon: Icon(
+                              Icons.badge_outlined,
+                              color: colors.primary,
+                              size: 20,
+                            ),
+                          ),
+                          keyboardType: TextInputType.text,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.deny(
+                              RegExp(r'[\n\r\t]'),
+                            ),
+                            LengthLimitingTextInputFormatter(15),
+                          ],
+                          validator: (v) {
+                            final trimmed = (v ?? '').trim();
+                            if (trimmed.isEmpty) return 'กรุณากรอกป้ายทะเบียน';
+                            if (trimmed.length < 2 ||
+                                !RegExp(r'[0-9ก-ฮA-Za-z]').hasMatch(trimmed)) {
+                              return 'รูปแบบป้ายทะเบียนไม่ถูกต้อง (เช่น 1กข 1234)';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                        ThaiProvinceDropdownField(
+                          initialProvince: plateProvince,
+                          isRequired: false,
+                          onChanged: (prov) =>
+                              setState(() => plateProvince = prov),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    ThaiProvinceDropdownField(
-                      initialProvince: plateProvince,
-                      isRequired: false,
-                      onChanged: (prov) => plateProvince = prov,
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 22),
                     SizedBox(
                       width: double.infinity,
-                      child: ElevatedButton(
+                      child: ElevatedButton.icon(
                         onPressed: _saveChanges,
                         style: ElevatedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
+                          minimumSize: const Size.fromHeight(52),
                           backgroundColor: colors.primary,
                           foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
-                        child: const Text('บันทึก'),
+                        icon: const Icon(Icons.check_circle_outline_rounded),
+                        label: const Text(
+                          'บันทึกการแก้ไข',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    buildAppDestructiveButton(
+                      label: 'ลบข้อมูลรถจักรยานยนต์คันนี้',
+                      onPressed: _deleteMoto,
                     ),
                   ],
                 ),

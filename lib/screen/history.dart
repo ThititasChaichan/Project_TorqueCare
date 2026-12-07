@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../input_hint_helper.dart';
 import '../moto_provider.dart';
 import '../thai_provinces.dart';
 import '../theme/app_theme.dart';
@@ -30,7 +31,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool _isMonthlyView = true;
 
   // เดือนที่เลือกสำหรับโหมดรายเดือน (ปี ค.ศ., เดือน 1-12)
-  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime _selectedMonth = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    1,
+  );
 
   // กรองหมวดหมู่: 0 = ทั้งหมด, 1 = เอกสาร, 2 = บริการ, 3 = เชื้อเพลิง
   int _selectedCategoryFilter = 0;
@@ -51,13 +56,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
   ];
 
   static const List<String> _thaiMonthsShort = [
-    '', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
-    'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+    '',
+    'ม.ค.',
+    'ก.พ.',
+    'มี.ค.',
+    'เม.ย.',
+    'พ.ค.',
+    'มิ.ย.',
+    'ก.ค.',
+    'ส.ค.',
+    'ก.ย.',
+    'ต.ค.',
+    'พ.ย.',
+    'ธ.ค.',
   ];
 
   static const List<String> _thaiMonthsFull = [
-    '', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+    '',
+    'มกราคม',
+    'กุมภาพันธ์',
+    'มีนาคม',
+    'เมษายน',
+    'พฤษภาคม',
+    'มิถุนายน',
+    'กรกฎาคม',
+    'สิงหาคม',
+    'กันยายน',
+    'ตุลาคม',
+    'พฤศจิกายน',
+    'ธันวาคม',
   ];
 
   @override
@@ -196,10 +223,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     if (category == 'เชื้อเพลิง') {
       if (moto == null || motoId.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('กรุณาเลือกรถจักรยานยนต์ก่อนบันทึกการเติมน้ำมัน'),
-          ),
+        showAppToast(
+          context,
+          'กรุณาเลือกรถจักรยานยนต์ก่อนบันทึกการเติมน้ำมัน',
+          isWarning: true,
         );
         return;
       }
@@ -229,52 +256,480 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _deleteHistoryItem(Map<String, dynamic> item) async {
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('ยืนยันการลบประวัติ'),
-        content: Text(
-          'ต้องการลบรายการ "${item['type'] ?? 'รายการนี้'}" ออกจากประวัติใช่หรือไม่?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('ยกเลิก'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: const Text('ลบ'),
-          ),
-        ],
-      ),
+    final bool confirm = await showAppDeleteConfirmDialog(
+      context,
+      title: 'ยืนยันการลบประวัติ',
+      message:
+          'ต้องการลบรายการ "${item['type'] ?? 'รายการนี้'}" ออกจากบันทึกประวัติใช่หรือไม่?\n\nหมายเหตุ: ใช้ในกรณีที่บันทึกข้อมูลผิดพลาดเท่านั้น เมื่อลบแล้วตัวเลขในหน้ารายงานและสถิติจะถูกคำนวณใหม่ตามทันที',
+      confirmLabel: 'ลบประวัติ',
     );
 
-    if (confirm == true) {
+    if (confirm) {
       final docPath = item['docPath'] as String?;
       if (docPath != null && docPath.isNotEmpty) {
         try {
           await FirebaseFirestore.instance.doc(docPath).delete();
           if (mounted) {
             context.read<MotoProvider>().notifyDataChanged();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('ลบรายการประวัติสำเร็จ')),
-            );
+            showAppToast(context, 'ลบรายการประวัติสำเร็จ');
           }
         } catch (e) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('เกิดข้อผิดพลาดในการลบ: $e')),
-            );
+            showAppToast(context, 'เกิดข้อผิดพลาดในการลบ: $e', isError: true);
           }
         }
       }
     }
+  }
+
+  /// แก้ไขประวัติ (ซ่อนไว้ในเมนูจัดการข้อมูลผิดพลาด)
+  Future<void> _showEditHistorySheet(
+    Map<String, dynamic> item,
+    AppColors colors,
+  ) async {
+    final docPath = item['docPath'] as String?;
+    if (docPath == null || docPath.isEmpty) return;
+
+    final formKey = GlobalKey<FormState>();
+    final category = (item['category'] ?? 'บริการ').toString();
+    final isFuel = category == 'เชื้อเพลิง' || category == 'fuel';
+    final isPersonalLicense =
+        category == 'เอกสาร' && (item['type'] ?? '').toString() == 'ใบขับขี่';
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime editedDate = _extractTimestamp(item) ?? now;
+    if (editedDate.isAfter(now)) editedDate = now;
+
+    final int? initKm = (item['mileage'] as num?)?.toInt();
+    final double initCost = (item['cost'] as num?)?.toDouble() ?? 0.0;
+    final double? initLiters = (item['liters'] as num?)?.toDouble();
+
+    final mileageCtrl = TextEditingController(
+      text: initKm != null && initKm > 0 ? initKm.toString() : '',
+    );
+    final costCtrl = TextEditingController(
+      text: initCost == initCost.roundToDouble()
+          ? initCost.toStringAsFixed(0)
+          : initCost.toStringAsFixed(2),
+    );
+    final litersCtrl = TextEditingController(
+      text: initLiters != null && initLiters > 0
+          ? initLiters.toStringAsFixed(2)
+          : '',
+    );
+    final specCtrl = TextEditingController(
+      text: (item['selected_option'] ?? '').toString(),
+    );
+    final noteCtrl = TextEditingController(
+      text: (item['note'] ?? '').toString(),
+    );
+
+    bool saving = false;
+
+    void disposeControllers() {
+      mileageCtrl.dispose();
+      costCtrl.dispose();
+      litersCtrl.dispose();
+      specCtrl.dispose();
+      noteCtrl.dispose();
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      // คืนหน่วยความจำ Controller เมื่อ Sheet ถูกถอดออกจากหน้าจอจริงๆ (หลังอนิเมชันปิดและคีย์บอร์ดหุบเสร็จ)
+      builder: (ctx) => _DisposeOnUnmount(
+        onDispose: disposeControllers,
+        child: StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+            return Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.9,
+                ),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    12,
+                    20,
+                    MediaQuery.of(ctx).padding.bottom + 24,
+                  ),
+                  child: Form(
+                    key: formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: Colors.grey[300],
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.edit_note_rounded,
+                              color: colors.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'แก้ไขประวัติ: ${item['type'] ?? ''}',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 16),
+
+                        const Text(
+                          'วันที่ทำรายการ (ไม่เกินวันนี้)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () async {
+                            final picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: editedDate.isAfter(today)
+                                  ? today
+                                  : editedDate,
+                              firstDate: DateTime(now.year - 10, 1, 1),
+                              lastDate: today,
+                            );
+                            if (picked != null) {
+                              setSheetState(() {
+                                editedDate = DateTime(
+                                  picked.year,
+                                  picked.month,
+                                  picked.day,
+                                  editedDate.hour,
+                                  editedDate.minute,
+                                );
+                              });
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 13,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.grey[100],
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.grey[300]!),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  DateFormat('dd/MM/yyyy').format(editedDate),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.calendar_today_rounded,
+                                  size: 17,
+                                  color: colors.primary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        const Text(
+                          'เลขไมล์ขณะทำรายการ (กม.)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: mileageCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: AppInputFormatters.digitsOnly(
+                            maxDigits: 6,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'เช่น 12500',
+                            suffixText: 'กม.',
+                            filled: true,
+                            fillColor: Colors.grey[100],
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          validator: (v) {
+                            final trimmed = (v ?? '').trim();
+                            if (trimmed.isEmpty) {
+                              return isPersonalLicense
+                                  ? null
+                                  : 'กรุณากรอกเลขไมล์';
+                            }
+                            final n = int.tryParse(trimmed);
+                            if (n == null || n < 0 || n > 999999) {
+                              return 'กรอกตัวเลข 0–999,999 กม.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 14),
+
+                        const Text(
+                          'ค่าใช้จ่าย (บาท)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: costCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: AppInputFormatters.decimal(
+                            maxWholeDigits: 6,
+                            maxDecimalDigits: 2,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'กรอก 0 ได้หากไม่มีค่าใช้จ่าย',
+                            suffixText: 'บาท',
+                            filled: true,
+                            fillColor: Colors.grey[100],
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          validator: (v) {
+                            final trimmed = (v ?? '').trim();
+                            if (trimmed.isEmpty) {
+                              return 'กรุณากรอกค่าใช้จ่าย (กรอก 0 ได้)';
+                            }
+                            final n = double.tryParse(trimmed);
+                            if (n == null || n < 0 || n > 500000) {
+                              return 'กรอกจำนวนเงิน 0–500,000 บาท';
+                            }
+                            return null;
+                          },
+                        ),
+
+                        if (isFuel) ...[
+                          const SizedBox(height: 14),
+                          const Text(
+                            'ปริมาณน้ำมัน (ลิตร)',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextFormField(
+                            controller: litersCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: AppInputFormatters.decimal(
+                              maxWholeDigits: 2,
+                              maxDecimalDigits: 2,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'เช่น 2.80',
+                              suffixText: 'ลิตร',
+                              filled: true,
+                              fillColor: Colors.grey[100],
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 14),
+                          const Text(
+                            'สเปค / ยี่ห้ออะไหล่ (ไม่บังคับ)',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextFormField(
+                            controller: specCtrl,
+                            inputFormatters: AppInputFormatters.singleLine(
+                              maxLength: 80,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: InputHintHelper.specHintForType(
+                                item['type']?.toString(),
+                              ),
+                              filled: true,
+                              fillColor: Colors.grey[100],
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+
+                        const Text(
+                          'บันทึกเพิ่มเติม (ไม่บังคับ)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: noteCtrl,
+                          maxLines: 3,
+                          maxLength: 300,
+                          decoration: InputDecoration(
+                            hintText: InputHintHelper.noteHintForType(
+                              isDoc: category == 'เอกสาร',
+                              rawType: item['type']?.toString(),
+                            ),
+                            counterText: '',
+                            filled: true,
+                            fillColor: Colors.grey[100],
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: saving
+                                ? null
+                                : () async {
+                                    if (!formKey.currentState!.validate()) {
+                                      return;
+                                    }
+                                    setSheetState(() => saving = true);
+                                    try {
+                                      final parsedKm = int.tryParse(
+                                        mileageCtrl.text.trim(),
+                                      );
+                                      final parsedCost =
+                                          double.tryParse(
+                                            costCtrl.text.trim(),
+                                          ) ??
+                                          0.0;
+                                      final updates = <String, dynamic>{
+                                        'doneAt': Timestamp.fromDate(
+                                          editedDate,
+                                        ),
+                                        'date': Timestamp.fromDate(editedDate),
+                                        'mileage': parsedKm ?? 0,
+                                        'cost': parsedCost,
+                                        'note': noteCtrl.text.trim(),
+                                        'updatedAt': Timestamp.now(),
+                                      };
+                                      if (isFuel) {
+                                        final l = double.tryParse(
+                                          litersCtrl.text.trim(),
+                                        );
+                                        if (l != null && l > 0) {
+                                          updates['liters'] = l;
+                                        }
+                                      } else {
+                                        updates['selected_option'] = specCtrl
+                                            .text
+                                            .trim();
+                                      }
+
+                                      await FirebaseFirestore.instance
+                                          .doc(docPath)
+                                          .update(updates);
+
+                                      if (mounted) {
+                                        context
+                                            .read<MotoProvider>()
+                                            .notifyDataChanged();
+                                        showAppToast(
+                                          context,
+                                          'แก้ไขข้อมูลประวัติเรียบร้อยแล้ว',
+                                        );
+                                      }
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                    } catch (e) {
+                                      setSheetState(() => saving = false);
+                                      if (mounted) {
+                                        showAppToast(
+                                          context,
+                                          'แก้ไขไม่สำเร็จ: $e',
+                                          isError: true,
+                                        );
+                                      }
+                                    }
+                                  },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: colors.primary,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size.fromHeight(50),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: saving
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      color: Colors.white,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Text(
+                                    'บันทึกการแก้ไขประวัติ',
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   String _formatThaiDate(DateTime? date) {
@@ -301,7 +756,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             final thaiYear = pickerYear + 543;
 
             return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
               titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
               contentPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               title: Row(
@@ -366,9 +823,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               ),
                               IconButton(
                                 icon: const Icon(Icons.chevron_right_rounded),
-                                onPressed: () {
-                                  setDialogState(() => pickerYear++);
-                                },
+                                onPressed: pickerYear >= DateTime.now().year
+                                    ? null
+                                    : () {
+                                        setDialogState(() => pickerYear++);
+                                      },
                               ),
                             ],
                           ),
@@ -381,83 +840,97 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           runSpacing: 8,
                           children: List.generate(12, (index) {
                             final monthNum = index + 1;
+                            final now = DateTime.now();
+                            final isFutureMonth =
+                                pickerYear > now.year ||
+                                (pickerYear == now.year &&
+                                    monthNum > now.month);
                             final isSelected =
                                 pickerMonth == monthNum &&
                                 pickerYear == _selectedMonth.year;
 
                             // ตรวจสอบว่าเดือนนี้มีรายการข้อมูลอยู่จริงหรือไม่
-                            final hasData = _historyList.any((item) {
-                              final d = _extractTimestamp(item);
-                              return d != null &&
-                                  d.year == pickerYear &&
-                                  d.month == monthNum;
-                            });
+                            final hasData =
+                                !isFutureMonth &&
+                                _historyList.any((item) {
+                                  final d = _extractTimestamp(item);
+                                  return d != null &&
+                                      d.year == pickerYear &&
+                                      d.month == monthNum;
+                                });
 
                             return InkWell(
-                              onTap: () {
-                                setDialogState(() => pickerMonth = monthNum);
-                                Navigator.pop(
-                                  ctx,
-                                  DateTime(pickerYear, monthNum, 1),
-                                );
-                              },
+                              onTap: isFutureMonth
+                                  ? null
+                                  : () {
+                                      setDialogState(
+                                        () => pickerMonth = monthNum,
+                                      );
+                                      Navigator.pop(
+                                        ctx,
+                                        DateTime(pickerYear, monthNum, 1),
+                                      );
+                                    },
                               borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                width: tileWidth,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? colors.primary
-                                      : (hasData
-                                            ? colors.primary.withValues(
-                                                alpha: 0.12,
-                                              )
-                                            : Colors.grey[100]),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
+                              child: Opacity(
+                                opacity: isFutureMonth ? 0.35 : 1.0,
+                                child: Container(
+                                  width: tileWidth,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
                                     color: isSelected
                                         ? colors.primary
                                         : (hasData
                                               ? colors.primary.withValues(
-                                                  alpha: 0.3,
+                                                  alpha: 0.12,
                                                 )
-                                              : Colors.transparent),
-                                    width: 1,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      _thaiMonthsShort[monthNum],
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: isSelected
-                                            ? FontWeight.bold
-                                            : FontWeight.w500,
-                                        color: isSelected
-                                            ? Colors.white
-                                            : (hasData
-                                                  ? colors.primary
-                                                  : Colors.grey[700]),
-                                      ),
+                                              : Colors.grey[100]),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? colors.primary
+                                          : (hasData
+                                                ? colors.primary.withValues(
+                                                    alpha: 0.3,
+                                                  )
+                                                : Colors.transparent),
+                                      width: 1,
                                     ),
-                                    if (hasData) ...[
-                                      const SizedBox(height: 2),
-                                      Container(
-                                        width: 4,
-                                        height: 4,
-                                        decoration: BoxDecoration(
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        _thaiMonthsShort[monthNum],
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: isSelected
+                                              ? FontWeight.bold
+                                              : FontWeight.w500,
                                           color: isSelected
                                               ? Colors.white
-                                              : colors.primary,
-                                          shape: BoxShape.circle,
+                                              : (hasData
+                                                    ? colors.primary
+                                                    : Colors.grey[700]),
                                         ),
                                       ),
+                                      if (hasData) ...[
+                                        const SizedBox(height: 2),
+                                        Container(
+                                          width: 4,
+                                          height: 4,
+                                          decoration: BoxDecoration(
+                                            color: isSelected
+                                                ? Colors.white
+                                                : colors.primary,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             );
@@ -485,7 +958,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void _previousMonth() {
     setState(() {
       _selectedMonth = DateTime(
-        _selectedMonth.month == 1 ? _selectedMonth.year - 1 : _selectedMonth.year,
+        _selectedMonth.month == 1
+            ? _selectedMonth.year - 1
+            : _selectedMonth.year,
         _selectedMonth.month == 1 ? 12 : _selectedMonth.month - 1,
         1,
       );
@@ -493,10 +968,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
   }
 
+  bool get _isCurrentOrFutureMonth {
+    final now = DateTime.now();
+    return _selectedMonth.year > now.year ||
+        (_selectedMonth.year == now.year && _selectedMonth.month >= now.month);
+  }
+
   void _nextMonth() {
+    if (_isCurrentOrFutureMonth) return;
     setState(() {
       _selectedMonth = DateTime(
-        _selectedMonth.month == 12 ? _selectedMonth.year + 1 : _selectedMonth.year,
+        _selectedMonth.month == 12
+            ? _selectedMonth.year + 1
+            : _selectedMonth.year,
         _selectedMonth.month == 12 ? 1 : _selectedMonth.month + 1,
         1,
       );
@@ -553,159 +1037,249 @@ class _HistoryScreenState extends State<HistoryScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(2),
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[300],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
 
-              // Title & Category
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: categoryColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
+                // Title & Category + เมนูจัดการข้อมูลผิดพลาดแบบซ่อนลึก (⋯)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: categoryColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(categoryIcon, color: categoryColor, size: 24),
                     ),
-                    child: Icon(categoryIcon, color: categoryColor, size: 24),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          type,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1E232A),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            type,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E232A),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: categoryColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              category,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: categoryColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'จัดการกรณีบันทึกผิดพลาด',
+                      icon: Icon(
+                        Icons.more_horiz_rounded,
+                        color: Colors.grey[500],
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      onSelected: (action) {
+                        Navigator.pop(ctx);
+                        if (action == 'edit') {
+                          _showEditHistorySheet(item, colors);
+                        } else if (action == 'delete') {
+                          _deleteHistoryItem(item);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem<String>(
+                          value: 'edit',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.edit_note_rounded,
+                                size: 19,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text(
+                                  'แก้ไขข้อมูลที่บันทึกผิด',
+                                  style: TextStyle(fontSize: 13.5),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Container(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: categoryColor.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            category,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: categoryColor,
-                            ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
+                                color: kDestructiveText,
+                              ),
+                              SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'ลบประวัติที่บันทึกผิดพลาด',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: kDestructiveText,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                const Divider(height: 1),
+                const SizedBox(height: 16),
+
+                // ข้อมูลจำเพาะ
+                _buildDetailRow(
+                  icon: Icons.calendar_today_rounded,
+                  label: 'วันที่ทำรายการ',
+                  value: doneDate != null
+                      ? '${_formatThaiDate(doneDate)} (${DateFormat('HH:mm').format(doneDate)} น.)'
+                      : 'ไม่ระบุ',
+                ),
+                const SizedBox(height: 12),
+
+                _buildDetailRow(
+                  icon: Icons.speed_rounded,
+                  label: 'เลขไมล์ขณะทำรายการ',
+                  value: mileageVal != null
+                      ? '${NumberFormat('#,###').format(mileageVal)} กม.'
+                      : 'ไม่ระบุ',
+                ),
+                const SizedBox(height: 12),
+
+                _buildDetailRow(
+                  icon: Icons.payments_outlined,
+                  label: 'ค่าใช้จ่าย',
+                  value: cost > 0
+                      ? '฿ ${NumberFormat('#,##0.00').format(cost)}'
+                      : 'ฟรี (ไม่มีค่าใช้จ่าย)',
+                  valueColor: cost > 0
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF16A34A),
+                ),
+
+                if (item['parts_cost'] != null ||
+                    item['labor_cost'] != null ||
+                    item['inspection_cost'] != null) ...[
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.receipt_long_outlined,
+                    label: 'แยกประเภทค่าใช้จ่าย',
+                    value: [
+                      if ((item['parts_cost'] as num?) != null &&
+                          (item['parts_cost'] as num) > 0)
+                        'ค่าอะไหล่ ฿${NumberFormat('#,##0.##').format(item['parts_cost'])}',
+                      if ((item['labor_cost'] as num?) != null &&
+                          (item['labor_cost'] as num) > 0)
+                        'ค่าแรงช่าง ฿${NumberFormat('#,##0.##').format(item['labor_cost'])}',
+                      if ((item['inspection_cost'] as num?) != null &&
+                          (item['inspection_cost'] as num) > 0)
+                        'ค่าตรวจเช็ค ฿${NumberFormat('#,##0.##').format(item['inspection_cost'])}',
+                    ].join(' • '),
                   ),
                 ],
-              ),
-              const SizedBox(height: 20),
-              const Divider(height: 1),
-              const SizedBox(height: 16),
 
-              // ข้อมูลจำเพาะ
-              _buildDetailRow(
-                icon: Icons.calendar_today_rounded,
-                label: 'วันที่ทำรายการ',
-                value: doneDate != null
-                    ? '${_formatThaiDate(doneDate)} (${DateFormat('HH:mm').format(doneDate)} น.)'
-                    : 'ไม่ระบุ',
-              ),
-              const SizedBox(height: 12),
-
-              _buildDetailRow(
-                icon: Icons.speed_rounded,
-                label: 'เลขไมล์ขณะทำรายการ',
-                value: mileageVal != null
-                    ? '${NumberFormat('#,###').format(mileageVal)} กม.'
-                    : 'ไม่ระบุ',
-              ),
-              const SizedBox(height: 12),
-
-              _buildDetailRow(
-                icon: Icons.payments_outlined,
-                label: 'ค่าใช้จ่าย',
-                value: cost > 0
-                    ? '฿ ${NumberFormat('#,##0.00').format(cost)}'
-                    : 'ฟรี (ไม่มีค่าใช้จ่าย)',
-                valueColor: cost > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
-              ),
-
-              if (isFuel && (litersVal != null || pplVal != null)) ...[
-                const SizedBox(height: 12),
-                _buildDetailRow(
-                  icon: Icons.water_drop_outlined,
-                  label: 'ปริมาณเชื้อเพลิง',
-                  value: [
-                    if (litersVal != null) '${litersVal.toStringAsFixed(2)} ลิตร',
-                    if (pplVal != null) '฿${pplVal.toStringAsFixed(2)}/ลิตร',
-                    if (deltaKmVal != null &&
-                        litersVal != null &&
-                        litersVal > 0 &&
-                        deltaKmVal >= 10)
-                      '~${(deltaKmVal / litersVal).toStringAsFixed(1)} กม./ลิตร',
-                  ].join(' • '),
-                  valueColor: kFuelAccentColor,
-                ),
-              ] else if (selectedOpt.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _buildDetailRow(
-                  icon: Icons.inventory_2_outlined,
-                  label: 'สเปค / ยี่ห้ออะไหล่',
-                  value: selectedOpt,
-                  valueColor: colors.primary,
-                ),
-              ],
-
-              if (note.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _buildDetailRow(
-                  icon: Icons.notes_rounded,
-                  label: 'บันทึกเพิ่มเติม',
-                  value: note,
-                ),
-              ],
-
-              const SizedBox(height: 24),
-              const Divider(height: 1),
-              const SizedBox(height: 16),
-
-              // ปุ่มลบรายการ
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _deleteHistoryItem(item);
-                  },
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.red),
-                  label: const Text(
-                    'ลบรายการนี้ออกจากประวัติ',
-                    style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                if (isFuel && (litersVal != null || pplVal != null)) ...[
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.water_drop_outlined,
+                    label: 'ปริมาณเชื้อเพลิง',
+                    value: [
+                      if (litersVal != null)
+                        '${litersVal.toStringAsFixed(2)} ลิตร',
+                      if (pplVal != null) '฿${pplVal.toStringAsFixed(2)}/ลิตร',
+                      if (deltaKmVal != null &&
+                          litersVal != null &&
+                          litersVal > 0 &&
+                          deltaKmVal >= 10)
+                        '~${(deltaKmVal / litersVal).toStringAsFixed(1)} กม./ลิตร',
+                    ].join(' • '),
+                    valueColor: kFuelAccentColor,
                   ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Color(0xFFFECACA)),
-                    backgroundColor: const Color(0xFFFEF2F2),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                ] else if (selectedOpt.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.inventory_2_outlined,
+                    label: 'สเปค / ยี่ห้ออะไหล่',
+                    value: selectedOpt,
+                    valueColor: colors.primary,
+                  ),
+                ],
+
+                if (note.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.notes_rounded,
+                    label: 'บันทึกเพิ่มเติม',
+                    value: note,
+                  ),
+                ],
+
+                const SizedBox(height: 24),
+                const Divider(height: 1),
+                const SizedBox(height: 16),
+
+                // ปุ่มปิดหน้าต่างรายละเอียด (ธีมเดียวกับทั้งแอป)
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: colors.primary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'ปิด',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
                     ),
                   ),
                 ),
-              ),
               ],
             ),
           ),
@@ -836,8 +1410,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           _buildViewModeSelector(colors),
 
                           // 3. แถบเลื่อน/เลือกเดือน (แสดงเฉพาะโหมดรายเดือน)
-                          if (_isMonthlyView)
-                            _buildMonthNavigationBar(colors),
+                          if (_isMonthlyView) _buildMonthNavigationBar(colors),
 
                           // 4. แถบค้นหา (ถ้ากดเปิด)
                           if (_showSearchBar) _buildSearchBarWidget(colors),
@@ -1078,7 +1651,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.chevron_right_rounded, size: 28),
-            onPressed: _nextMonth,
+            onPressed: _isCurrentOrFutureMonth ? null : _nextMonth,
             tooltip: 'เดือนถัดไป',
           ),
         ],
@@ -1108,7 +1681,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               : null,
           filled: true,
           fillColor: colors.surface,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 10,
+            horizontal: 14,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
@@ -1184,10 +1760,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           '${f['title']} (${f['count']})',
                           style: TextStyle(
                             fontSize: 11.5,
-                            fontWeight:
-                                isSelected ? FontWeight.bold : FontWeight.w500,
-                            color:
-                                isSelected ? colors.primary : Colors.grey[700],
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: isSelected
+                                ? colors.primary
+                                : Colors.grey[700],
                           ),
                         ),
                       ),
@@ -1213,9 +1791,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             child: Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: _showSearchBar
-                    ? colors.primary
-                    : colors.surface,
+                color: _showSearchBar ? colors.primary : colors.surface,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: _showSearchBar
@@ -1290,8 +1866,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                     const Spacer(),
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFD97706).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(6),
@@ -1405,11 +1983,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     color: categoryColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(
-                    categoryIcon,
-                    color: categoryColor,
-                    size: 22,
-                  ),
+                  child: Icon(categoryIcon, color: categoryColor, size: 22),
                 ),
                 const SizedBox(width: 12),
 
@@ -1510,34 +2084,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
                 const SizedBox(width: 10),
 
-                // Cost & Delete
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      cost > 0
-                          ? '฿ ${NumberFormat('#,##0.00').format(cost)}'
-                          : 'ฟรี',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: cost > 0
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFF16A34A),
-                      ),
-                    ),
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 18,
-                        color: Colors.grey[400],
-                      ),
-                      onPressed: () => _deleteHistoryItem(item),
-                      tooltip: 'ลบรายการ',
-                    ),
-                  ],
+                // Cost (ตัดปุ่มถังขยะออกจากแถวรายการประวัติ เพื่อป้องกันการเผลอกดลบ Log)
+                Text(
+                  cost > 0
+                      ? '฿ ${NumberFormat('#,##0.00').format(cost)}'
+                      : 'ฟรี',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: cost > 0
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFF16A34A),
+                  ),
                 ),
               ],
             ),
@@ -1546,10 +2104,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             if (selectedOpt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 5,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
                   color: (isFuel ? kFuelAccentColor : colors.primary)
                       .withValues(alpha: 0.07),
@@ -1594,7 +2149,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               const SizedBox(height: 8),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.grey[100],
                   borderRadius: BorderRadius.circular(8),
@@ -1614,10 +2172,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Expanded(
                       child: Text(
                         note,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[700],
-                        ),
+                        style: TextStyle(fontSize: 12, color: Colors.grey[700]),
                       ),
                     ),
                   ],
@@ -1636,44 +2191,59 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final String currentMonthText = _formatMonthYearFull(_selectedMonth);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 36),
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.14)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // วงแหวนคู่สองชั้นไล่เฉดสีรอบโลโก้เหมือนหน้าอื่นๆ (AppEmptyStateCard)
           Container(
-            width: 70,
-            height: 70,
+            width: 88,
+            height: 88,
             decoration: BoxDecoration(
-              color: colors.primary.withValues(alpha: 0.1),
               shape: BoxShape.circle,
+              color: colors.primary.withValues(alpha: 0.06),
             ),
-            child: Icon(
-              isSearching
-                  ? Icons.search_off_rounded
-                  : Icons.history_rounded,
-              size: 38,
-              color: colors.primary,
+            alignment: Alignment.center,
+            child: Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    colors.primary.withValues(alpha: 0.18),
+                    colors.primary.withValues(alpha: 0.08),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Icon(
+                isSearching ? Icons.search_off_rounded : Icons.history_rounded,
+                size: 34,
+                color: colors.primary,
+              ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           Text(
             isSearching
                 ? 'ไม่พบข้อมูลที่ตรงกับคำค้น'
                 : (_isMonthlyView
-                    ? 'ไม่มีประวัติในเดือน $currentMonthText'
-                    : 'ยังไม่มีประวัติการทำรายการ'),
+                      ? 'ไม่มีประวัติในเดือน $currentMonthText'
+                      : 'ยังไม่มีประวัติการทำรายการ'),
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 16,
@@ -1686,8 +2256,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             isSearching
                 ? 'ลองตรวจสอบคำสะกด หรือล้างคำค้นหาเพื่อดูข้อมูลทั้งหมด'
                 : (_isMonthlyView
-                    ? 'คุณสามารถสลับไปดู "ข้อมูลรวมทั้งหมด" หรือเลือกเดือนอื่นที่มีรายการได้'
-                    : 'เมื่อคุณกดเครื่องหมายถูก (✓) จากรายการในหน้าแรก หรือกดปุ่ม + ด้านล่าง ข้อมูลจะปรากฏที่นี่'),
+                      ? 'คุณสามารถสลับไปดู "ข้อมูลรวมทั้งหมด" หรือเลือกเดือนอื่นที่มีรายการได้'
+                      : 'เมื่อคุณกดเครื่องหมายถูก (✓) จากรายการในหน้าแรก หรือกดปุ่ม + ด้านล่าง ข้อมูลจะปรากฏที่นี่'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
@@ -1705,8 +2275,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               icon: const Icon(Icons.clear_rounded, size: 18),
               label: const Text('ล้างการค้นหา'),
               style: OutlinedButton.styleFrom(
+                foregroundColor: colors.primary,
+                side: BorderSide(color: colors.primary.withValues(alpha: 0.45)),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                 ),
               ),
             )
@@ -1719,9 +2291,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
               label: const Text('ดูข้อมูลรวมทั้งหมด'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: colors.primary,
-                side: BorderSide(color: colors.primary),
+                side: BorderSide(color: colors.primary.withValues(alpha: 0.45)),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                 ),
               ),
             )
@@ -1733,7 +2305,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.primary,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1743,4 +2318,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
   }
+}
+
+/// เรียก [onDispose] เมื่อ Widget ถูกถอดออกจาก Tree จริง (หลังอนิเมชันปิด Bottom Sheet จบ)
+/// ป้องกันการใช้ TextEditingController หลังถูก dispose ระหว่างอนิเมชันปิด/คีย์บอร์ดหุบ
+class _DisposeOnUnmount extends StatefulWidget {
+  final VoidCallback onDispose;
+  final Widget child;
+
+  const _DisposeOnUnmount({required this.onDispose, required this.child});
+
+  @override
+  State<_DisposeOnUnmount> createState() => _DisposeOnUnmountState();
+}
+
+class _DisposeOnUnmountState extends State<_DisposeOnUnmount> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

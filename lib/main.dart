@@ -1,21 +1,26 @@
-import 'package:flutter/material.dart';
-import 'package:moto/screen/splash.dart';
-import 'theme/app_theme.dart';
-import 'moto_provider.dart';
-import 'auth_provider.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
-import 'package:flutter_line_sdk/flutter_line_sdk.dart';
-import 'screen/motoProfile.dart';
-import 'notification_service.dart';
-import 'package:provider/provider.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_line_sdk/flutter_line_sdk.dart';
+import 'package:moto/screen/BaseLayout.dart';
+import 'package:moto/screen/home.dart';
+import 'package:moto/screen/motoProfile.dart';
+import 'package:moto/screen/splash.dart';
+import 'package:moto/screen/uiverse_loader.dart';
+import 'package:provider/provider.dart';
+
+import 'auth_provider.dart';
+import 'moto_provider.dart';
+import 'notification_service.dart';
+import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env");
+  try {
+    await dotenv.load(fileName: '.env');
+  } catch (_) {}
 
-  // 1. Initialize LINE & Firebase ให้เรียบร้อย
   await LineSDK.instance.setup('2008276410');
   await Firebase.initializeApp();
   await NotificationService().init();
@@ -37,10 +42,9 @@ class MyApp extends StatelessWidget {
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, child) {
           return MaterialApp(
-            title: 'Moto App',
+            title: 'TorqueCare',
             debugShowCheckedModeBanner: false,
             theme: themeProvider.themeData,
-            // 3. ใช้ AuthGate เป็นประตูด่านแรกแทนการเปิดหน้า MotoProfilePage ตรงๆ
             home: const AuthGate(),
           );
         },
@@ -54,52 +58,70 @@ class AuthGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // ใช้ StreamBuilder ติดตามการเปลี่ยนแปลงของผู้ใช้
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {
-        // ระหว่างรอโหลด session
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
+          return const Scaffold(body: Center(child: UiverseLoader()));
         }
 
-        // ถ้ามี user อยู่แล้ว → ไปหน้า home
-        if (snapshot.hasData) {
-          return MotoProfilePage(); // หรือหน้า home
+        final user = snapshot.data;
+        if (user != null) {
+          return _SignedInBootstrapGate(key: ValueKey(user.uid), uid: user.uid);
         }
 
-        // ถ้าไม่มี → ไปหน้า login
         return const SplashScreen();
       },
     );
   }
 }
 
-// void main() async {
-//   WidgetsFlutterBinding.ensureInitialized();
-//   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-//   runApp(const MyApp());
-// }
+/// โหลดรายการรถของผู้ใช้และเลือกรถคันล่าสุดให้อัตโนมัติ
+/// หากมีรถอยู่แล้วจะเข้าสู่หน้าหลัก (HomeScreen) ทันที หากยังไม่มีรถเลยจะพาไปหน้าเพิ่มรถคันแรก
+class _SignedInBootstrapGate extends StatefulWidget {
+  final String uid;
 
-// class MyApp extends StatelessWidget {
-//   const MyApp({super.key});
+  const _SignedInBootstrapGate({super.key, required this.uid});
 
-//   @override
-//   Widget build(BuildContext context) {
-//     return MaterialApp(
-//       title: 'My App',
-//       debugShowCheckedModeBanner: false,
-//       initialRoute: '/', // ตั้ง SplashScreen เป็นหน้าหลัก
-//       routes: {
-//         // '/': (context) => LoginField(),
-//         '/': (context) => SplashScreen(), // Splash เป็นหน้าแรก
-//         '/home': (context) => BaseLayout(
-//           body: HomeScreen(),
-//           activeIndex: 0,
-//         ), // สร้าง HomeScreen เพิ่มเอง
-//       },
-//     );
-//   }
-// }
+  @override
+  State<_SignedInBootstrapGate> createState() => _SignedInBootstrapGateState();
+}
+
+class _SignedInBootstrapGateState extends State<_SignedInBootstrapGate> {
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    try {
+      final motoProvider = context.read<MotoProvider>();
+      await motoProvider.loadMotosFromFirestore(uid: widget.uid);
+    } catch (e) {
+      debugPrint('Error bootstrapping user motos: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: UiverseLoader()));
+    }
+
+    final hasMotos = context.select<MotoProvider, bool>(
+      (p) => p.motoList.isNotEmpty || p.selectedMoto != null,
+    );
+
+    if (hasMotos) {
+      return const BaseLayout(body: HomeScreen(), activeIndex: 0);
+    }
+    return const MotoProfilePage();
+  }
+}

@@ -1,8 +1,10 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../input_hint_helper.dart';
 import '../moto_provider.dart';
 import '../motorcycle_catalog_model.dart';
 import '../notification_service.dart';
@@ -91,7 +93,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
   PartOption? _selectedOption;
   bool _useCustomPartSpec = false;
 
-  bool _userEditedCost = false;
   bool _userEditedNextKm = false;
   bool _userEditedNextDate = false;
   bool _suppressAutoListeners = false;
@@ -101,6 +102,10 @@ class _TickBottomSheetState extends State<TickBottomSheet>
   final _customPartSpecCtrl = TextEditingController();
   final _mileageCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
+  final _partsCostCtrl = TextEditingController();
+  final _laborCostCtrl = TextEditingController();
+  final _inspectionCostCtrl = TextEditingController();
+  bool _showCostBreakdown = false;
   final _noteCtrl = TextEditingController();
 
   // service
@@ -142,9 +147,8 @@ class _TickBottomSheetState extends State<TickBottomSheet>
   @override
   void initState() {
     super.initState();
-    _category =
-        (widget.data?['category'] ?? widget.initialCategory ?? 'บริการ')
-            .toString();
+    _category = (widget.data?['category'] ?? widget.initialCategory ?? 'บริการ')
+        .toString();
     _selectedType = widget.data?['type']?.toString();
 
     if (!_isFromNotification && _selectedType == null) {
@@ -159,12 +163,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
     }
 
     _mileageCtrl.text = _currentMileage.toString();
-    if (widget.data?['price'] != null) {
-      final savedPrice = (widget.data!['price'] as num?)?.toDouble();
-      if (savedPrice != null && savedPrice > 0) {
-        _costCtrl.text = savedPrice.toStringAsFixed(0);
-      }
-    }
     final savedOpt = widget.data?['selected_option']?.toString();
     if (savedOpt != null && savedOpt.isNotEmpty) {
       _customPartSpecCtrl.text = savedOpt;
@@ -326,23 +324,13 @@ class _TickBottomSheetState extends State<TickBottomSheet>
       _selectedOption = opt;
       _useCustomPartSpec = isCustomSpec;
       if (matched != null) {
-        if (!_userEditedCost &&
-            (_costCtrl.text.trim().isEmpty || !_isFromNotification)) {
-          final price = opt?.estimatedPrice ?? matched.estimatedPrice;
-          if (price > 0) {
-            _costCtrl.text = price.toStringAsFixed(0);
-          }
-        }
         _recalculateNextScheduleInternal(matched, opt);
       }
     });
     _suppressAutoListeners = false;
   }
 
-  void _recalculateNextScheduleInternal(
-    MaintenancePart part,
-    PartOption? opt,
-  ) {
+  void _recalculateNextScheduleInternal(MaintenancePart part, PartOption? opt) {
     final enteredKm = int.tryParse(_mileageCtrl.text.trim()) ?? _currentMileage;
     final firstServiceKm = _profile?.specs?.firstServiceKm ?? 1000;
 
@@ -387,40 +375,119 @@ class _TickBottomSheetState extends State<TickBottomSheet>
     _customPartSpecCtrl.dispose();
     _mileageCtrl.dispose();
     _costCtrl.dispose();
+    _partsCostCtrl.dispose();
+    _laborCostCtrl.dispose();
+    _inspectionCostCtrl.dispose();
     _noteCtrl.dispose();
     _nextKmCtrl.dispose();
     _doneController.dispose();
     super.dispose();
   }
 
+  String get _activeActionTypeName {
+    if (_isCustomService) {
+      final typed = _customServiceCtrl.text.trim();
+      return typed.isNotEmpty ? typed : '';
+    }
+    return (_selectedType ?? widget.data?['type'] ?? '').toString().trim();
+  }
+
+  void _recalculateBreakdownSum() {
+    final p = double.tryParse(_partsCostCtrl.text.trim()) ?? 0.0;
+    final l = double.tryParse(_laborCostCtrl.text.trim()) ?? 0.0;
+    final ins = double.tryParse(_inspectionCostCtrl.text.trim()) ?? 0.0;
+    final sum = p + l + ins;
+    if (_partsCostCtrl.text.trim().isEmpty &&
+        _laborCostCtrl.text.trim().isEmpty &&
+        _inspectionCostCtrl.text.trim().isEmpty) {
+      return;
+    }
+    final formatted = sum == sum.roundToDouble()
+        ? sum.toStringAsFixed(0)
+        : sum.toStringAsFixed(2);
+    if (_costCtrl.text != formatted) {
+      _costCtrl.text = formatted;
+    }
+    setState(() {});
+  }
+
+  double? get _predictedCost {
+    final double? savedRemPrice = widget.data?['price'] is num
+        ? (widget.data!['price'] as num).toDouble()
+        : null;
+    return InputHintHelper.resolvePredictedPrice(
+      isDoc: _isDoc,
+      rawType: _activeActionTypeName,
+      partId: _matchedPart?.partId,
+      optionPrice: !_useCustomPartSpec ? _selectedOption?.estimatedPrice : null,
+      partPrice: _matchedPart?.estimatedPrice,
+      savedReminderPrice: savedRemPrice,
+    );
+  }
+
+  bool get _isDoneDateToday {
+    final now = DateTime.now();
+    return _doneDate.year == now.year &&
+        _doneDate.month == now.month &&
+        _doneDate.day == now.day;
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final newMileage = int.tryParse(_mileageCtrl.text.trim()) ?? 0;
-    if (newMileage < _currentMileage) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('เลขไมล์ต้องไม่น้อยกว่าเดิม ($_currentMileage กม.)'),
-        ),
+    final now = DateTime.now();
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    if (_doneDate.isAfter(todayEnd)) {
+      showAppToast(
+        context,
+        'ไม่สามารถบันทึกประวัติล่วงหน้าได้ กรุณาเลือกไม่เกินวันนี้',
+        isWarning: true,
       );
       return;
     }
 
-    final finalType = _isCustomService
-        ? _customServiceCtrl.text.trim()
-        : (_selectedType ?? widget.data?['type'] ?? '').toString().trim();
-
+    final finalType = _activeActionTypeName;
     if (finalType.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('กรุณาเลือกหรือพิมพ์ชื่อรายการ')),
+      showAppToast(context, 'กรุณาเลือกหรือพิมพ์ชื่อรายการ', isWarning: true);
+      return;
+    }
+
+    final bool isPersonalLicense = _isDoc && finalType == 'ใบขับขี่';
+    final int newMileage = int.tryParse(_mileageCtrl.text.trim()) ?? 0;
+    if (!isPersonalLicense &&
+        _isDoneDateToday &&
+        newMileage < _currentMileage) {
+      showAppToast(
+        context,
+        'ทำรายการวันนี้ เลขไมล์ต้องไม่น้อยกว่าไมล์ปัจจุบัน (${NumberFormat('#,###').format(_currentMileage)} กม.)',
+        isWarning: true,
       );
       return;
+    }
+    if (newMileage > 999999) {
+      showAppToast(
+        context,
+        'เลขไมล์สูงเกินความเป็นจริง (สูงสุด 999,999 กม.)',
+        isWarning: true,
+      );
+      return;
+    }
+
+    if (!_isDoc && _setNextRound && _nextKmCtrl.text.trim().isNotEmpty) {
+      final int? nextKm = int.tryParse(_nextKmCtrl.text.trim());
+      final int minNextKm = math.max(newMileage, _currentMileage);
+      if (nextKm == null || nextKm <= minNextKm) {
+        showAppToast(
+          context,
+          'ระยะกิโลเมตรรอบถัดไปต้องมากกว่า ${NumberFormat('#,###').format(minNextKm)} กม.',
+          isWarning: true,
+        );
+        return;
+      }
     }
 
     if (_isFromNotification && _isDoc && _nextExpiryDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('กรุณาเลือกวันหมดอายุรอบถัดไป')),
-      );
+      showAppToast(context, 'กรุณาเลือกวันหมดอายุรอบถัดไป', isWarning: true);
       return;
     }
 
@@ -446,13 +513,34 @@ class _TickBottomSheetState extends State<TickBottomSheet>
 
       final optLabel = _effectiveOptionLabel;
       final String combinedNote = _noteCtrl.text.trim();
+      final String rawCostText = _costCtrl.text.trim();
+      final bool hasExplicitUserCost = rawCostText.isNotEmpty;
+      final double resolvedCost = hasExplicitUserCost
+          ? (double.tryParse(rawCostText) ?? 0.0)
+          : (_predictedCost ?? 0.0);
 
-      // 1. บันทึก history (รวมอะไหล่ทดแทน/เกรดที่เลือก)
+      final double? partsCostVal = !_isDoc && _showCostBreakdown
+          ? double.tryParse(_partsCostCtrl.text.trim())
+          : null;
+      final double? laborCostVal = !_isDoc && _showCostBreakdown
+          ? double.tryParse(_laborCostCtrl.text.trim())
+          : null;
+      final double? inspectionCostVal = !_isDoc && _showCostBreakdown
+          ? double.tryParse(_inspectionCostCtrl.text.trim())
+          : null;
+
+      // 1. บันทึก history (ถ้าไม่กรอกราคา ใช้ราคาพยากรณ์อัตโนมัติ / ถ้ากรอก 0 บันทึก 0)
       final historyData = <String, dynamic>{
         'type': finalType,
         'category': _category,
         'mileage': newMileage,
-        'cost': double.tryParse(_costCtrl.text.trim()) ?? 0.0,
+        'cost': resolvedCost,
+        if (partsCostVal != null && partsCostVal >= 0)
+          'parts_cost': partsCostVal,
+        if (laborCostVal != null && laborCostVal >= 0)
+          'labor_cost': laborCostVal,
+        if (inspectionCostVal != null && inspectionCostVal >= 0)
+          'inspection_cost': inspectionCostVal,
         'note': combinedNote,
         'doneAt': Timestamp.fromDate(_doneDate),
         'date': Timestamp.fromDate(_doneDate),
@@ -474,7 +562,10 @@ class _TickBottomSheetState extends State<TickBottomSheet>
             .doc(uid)
             .collection('motos')
             .doc(effectiveMotoId)
-            .update({'distance': newMileage});
+            .update({
+              'distance': newMileage,
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
 
         if (mounted) {
           context.read<MotoProvider>().updateSelectedMotoDistance(
@@ -510,9 +601,12 @@ class _TickBottomSheetState extends State<TickBottomSheet>
             if (_nextKmCtrl.text.trim().isNotEmpty) {
               updates['next_km'] = int.tryParse(_nextKmCtrl.text.trim());
             }
-            if (_costCtrl.text.trim().isNotEmpty) {
-              final c = double.tryParse(_costCtrl.text.trim());
-              if (c != null && c > 0) updates['price'] = c;
+            if (hasExplicitUserCost) {
+              updates['price'] = resolvedCost;
+              updates['is_custom_price'] = true;
+            } else if (_predictedCost != null) {
+              updates['price'] = _predictedCost;
+              updates['is_custom_price'] = false;
             }
             await docRef.set(updates, SetOptions(merge: true));
             await NotificationService().clearScheduledKeys(docRef.id);
@@ -520,39 +614,55 @@ class _TickBottomSheetState extends State<TickBottomSheet>
         }
       } else {
         if (_isDoc && _nextExpiryDate != null) {
-          final notiCol = effectiveMotoId.isNotEmpty
-              ? FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(uid)
-                    .collection('motos')
-                    .doc(effectiveMotoId)
-                    .collection('notifications')
-                    .doc('เอกสาร')
-                    .collection(finalType)
-              : FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(uid)
-                    .collection('notifications')
-                    .doc('เอกสาร')
-                    .collection(finalType);
-
-          final snap = await notiCol.get();
-          if (snap.docs.isNotEmpty) {
-            final firstDoc = snap.docs.first;
-            await firstDoc.reference.update({
-              'expiry_date': Timestamp.fromDate(_nextExpiryDate!),
-              'updatedAt': Timestamp.now(),
-            });
-            await NotificationService().clearScheduledKeys(firstDoc.id);
-          } else {
-            final newDoc = await notiCol.add({
+          final bool requiresMoto =
+              finalType != 'ใบขับขี่' && effectiveMotoId.isNotEmpty;
+          if (requiresMoto) {
+            await ReminderHelper.migrateLegacyMotoNotificationsIfNeeded(
+              uid: uid,
+              motoId: effectiveMotoId,
+            );
+            final docId = ReminderHelper.paperReminderDocIdFor(finalType);
+            final docRef = FirebaseFirestore.instance
+                .collection('users')
+                .doc(uid)
+                .collection('motos')
+                .doc(effectiveMotoId)
+                .collection('reminders')
+                .doc(docId);
+            final existing = await docRef.get();
+            await docRef.set({
               'type': finalType,
               'category': 'เอกสาร',
               'expiry_date': Timestamp.fromDate(_nextExpiryDate!),
-              'createdAt': Timestamp.now(),
+              if (!existing.exists) 'createdAt': Timestamp.now(),
               'updatedAt': Timestamp.now(),
-            });
-            await NotificationService().clearScheduledKeys(newDoc.id);
+            }, SetOptions(merge: true));
+            await NotificationService().clearScheduledKeys(docId);
+          } else {
+            final notiCol = FirebaseFirestore.instance
+                .collection('users')
+                .doc(uid)
+                .collection('notifications')
+                .doc('เอกสาร')
+                .collection(finalType);
+            final snap = await notiCol.get();
+            if (snap.docs.isNotEmpty) {
+              final firstDoc = snap.docs.first;
+              await firstDoc.reference.update({
+                'expiry_date': Timestamp.fromDate(_nextExpiryDate!),
+                'updatedAt': Timestamp.now(),
+              });
+              await NotificationService().clearScheduledKeys(firstDoc.id);
+            } else {
+              final newDoc = await notiCol.add({
+                'type': finalType,
+                'category': 'เอกสาร',
+                'expiry_date': Timestamp.fromDate(_nextExpiryDate!),
+                'createdAt': Timestamp.now(),
+                'updatedAt': Timestamp.now(),
+              });
+              await NotificationService().clearScheduledKeys(newDoc.id);
+            }
           }
         } else if (!_isDoc && _setNextRound) {
           final notiData = <String, dynamic>{
@@ -574,9 +684,12 @@ class _TickBottomSheetState extends State<TickBottomSheet>
           if (_nextKmCtrl.text.trim().isNotEmpty) {
             notiData['next_km'] = int.tryParse(_nextKmCtrl.text.trim());
           }
-          final costVal = double.tryParse(_costCtrl.text.trim());
-          if (costVal != null && costVal > 0) {
-            notiData['price'] = costVal;
+          if (hasExplicitUserCost) {
+            notiData['price'] = resolvedCost;
+            notiData['is_custom_price'] = true;
+          } else if (_predictedCost != null) {
+            notiData['price'] = _predictedCost;
+            notiData['is_custom_price'] = false;
           }
 
           if (effectiveMotoId.isNotEmpty) {
@@ -656,19 +769,20 @@ class _TickBottomSheetState extends State<TickBottomSheet>
     } catch (e) {
       setState(() => _isSaving = false);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+        showAppToast(context, 'เกิดข้อผิดพลาด: $e', isError: true);
       }
     }
   }
 
   Future<void> _pickDoneDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final safeInitial = _doneDate.isAfter(today) ? today : _doneDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _doneDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      initialDate: safeInitial,
+      firstDate: DateTime(now.year - 10, 1, 1),
+      lastDate: today,
     );
     if (picked != null && mounted) {
       setState(() {
@@ -684,16 +798,23 @@ class _TickBottomSheetState extends State<TickBottomSheet>
   }
 
   Future<void> _pickNextDate({required bool isNextExpiry}) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final maxFuture = DateTime(now.year + 10, 12, 31);
     final initial = isNextExpiry
         ? (widget.data?['expiry_date'] as Timestamp?)?.toDate() ??
-              DateTime.now().add(const Duration(days: 365))
-        : (_nextServiceDate ?? DateTime.now().add(const Duration(days: 90)));
+              today.add(const Duration(days: 365))
+        : (_nextServiceDate ?? today.add(const Duration(days: 90)));
+
+    final safeInit = initial.isAfter(today)
+        ? (initial.isAfter(maxFuture) ? maxFuture : initial)
+        : today;
 
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial.isAfter(DateTime.now()) ? initial : DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime(2101),
+      initialDate: safeInit,
+      firstDate: today,
+      lastDate: maxFuture,
     );
     if (picked != null && mounted) {
       setState(() {
@@ -711,16 +832,16 @@ class _TickBottomSheetState extends State<TickBottomSheet>
     if (_isDoc) return const SizedBox.shrink();
 
     final part = _matchedPart;
+    final specHint = InputHintHelper.specHintForType(_activeActionTypeName);
     if (part == null) {
       return Container(
         margin: const EdgeInsets.only(bottom: 16),
         child: TextField(
           controller: _customPartSpecCtrl,
+          inputFormatters: AppInputFormatters.singleLine(maxLength: 80),
           onChanged: (v) =>
               setState(() => _useCustomPartSpec = v.trim().isNotEmpty),
-          decoration: _inputDeco(
-            'ระบุยี่ห้อ / รุ่นอะไหล่ที่ใช้ (แท้ศูนย์ / เทียบ / แต่ง - ไม่บังคับ)',
-          ),
+          decoration: _inputDeco(specHint),
         ),
       );
     }
@@ -788,9 +909,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                     setState(() {
                       _useCustomPartSpec = false;
                       _selectedOption = opt;
-                      if (!_userEditedCost) {
-                        _costCtrl.text = opt.estimatedPrice.toStringAsFixed(0);
-                      }
                       _userEditedNextKm = false;
                       _userEditedNextDate = false;
                       _recalculateNextScheduleInternal(part, opt);
@@ -821,14 +939,14 @@ class _TickBottomSheetState extends State<TickBottomSheet>
             const SizedBox(height: 8),
             TextField(
               controller: _customPartSpecCtrl,
-              decoration: const InputDecoration(
+              inputFormatters: AppInputFormatters.singleLine(maxLength: 80),
+              decoration: InputDecoration(
                 isDense: true,
                 filled: true,
                 fillColor: Colors.white,
-                labelText: 'พิมพ์ยี่ห้อ / รุ่นอะไหล่ทดแทนที่ใช้จริง',
-                hintText:
-                    'เช่น ผ้าเบรก Bendix, น้ำมันเครื่อง Motul, สายพาน Gates...',
-                border: OutlineInputBorder(),
+                labelText: 'พิมพ์ยี่ห้อ / รุ่นอะไหล่ที่ใช้จริง',
+                hintText: specHint,
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -1019,7 +1137,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                         _selectedType = parts.isNotEmpty
                                             ? parts.first.name
                                             : kServiceTypes.first;
-                                        _userEditedCost = false;
                                         _userEditedNextKm = false;
                                         _userEditedNextDate = false;
                                         _useCustomPartSpec = false;
@@ -1103,9 +1220,9 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                         child: Text(
                                           t,
                                           style: isCustom
-                                              ? const TextStyle(
+                                              ? TextStyle(
                                                   fontWeight: FontWeight.bold,
-                                                  color: Colors.teal,
+                                                  color: colors.primary,
                                                 )
                                               : null,
                                         ),
@@ -1116,7 +1233,6 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                     if (val != null) {
                                       setState(() {
                                         _selectedType = val;
-                                        _userEditedCost = false;
                                         _userEditedNextKm = false;
                                         _userEditedNextDate = false;
                                         _useCustomPartSpec = false;
@@ -1130,8 +1246,13 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                   const SizedBox(height: 12),
                                   TextFormField(
                                     controller: _customServiceCtrl,
+                                    inputFormatters:
+                                        AppInputFormatters.singleLine(
+                                          maxLength: 60,
+                                        ),
+                                    onChanged: (_) => setState(() {}),
                                     decoration: _inputDeco(
-                                      'พิมพ์ชื่อรายการซ่อม / อะไหล่ที่ทำเอง...',
+                                      'เช่น เปลี่ยนลูกปืนคอ, เปลี่ยนหลอดไฟหน้า LED, ปะยาง',
                                     ),
                                     validator: (v) {
                                       if (_isCustomService &&
@@ -1179,11 +1300,12 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                         ),
                                       ),
                                       const Spacer(),
-                                      const Text(
+                                      Text(
                                         'เปลี่ยนวัน',
                                         style: TextStyle(
                                           fontSize: 12,
-                                          color: Colors.blue,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.primary,
                                         ),
                                       ),
                                     ],
@@ -1193,40 +1315,201 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                               const SizedBox(height: 16),
 
                               // เลขไมล์
-                              _buildLabel('เลขไมล์ที่ทำรายการ (กม.)'),
+                              _buildLabel(
+                                (_isDoc && _activeActionTypeName == 'ใบขับขี่')
+                                    ? 'เลขไมล์รถ (กม. - ไม่บังคับสำหรับใบขับขี่)'
+                                    : 'เลขไมล์ที่ทำรายการ (กม.)',
+                              ),
                               TextFormField(
                                 controller: _mileageCtrl,
                                 keyboardType: TextInputType.number,
+                                inputFormatters: AppInputFormatters.digitsOnly(
+                                  maxDigits: 6,
+                                ),
                                 decoration: _inputDeco(
-                                  'เลขไมล์ (ปัจจุบัน: $_currentMileage)',
+                                  _currentMileage > 0
+                                      ? 'เช่น ${NumberFormat('#,###').format(_currentMileage)}'
+                                      : 'เช่น 12500',
                                 ),
                                 validator: (v) {
-                                  if (v == null || v.isEmpty) {
-                                    return 'กรุณากรอกเลขไมล์';
+                                  final isPersonalLicense =
+                                      _isDoc &&
+                                      _activeActionTypeName == 'ใบขับขี่';
+                                  if (v == null || v.trim().isEmpty) {
+                                    return isPersonalLicense
+                                        ? null
+                                        : 'กรุณากรอกเลขไมล์';
                                   }
-                                  final n = int.tryParse(v);
-                                  if (n == null) return 'ตัวเลขเท่านั้น';
-                                  if (n < _currentMileage) {
-                                    return 'ต้องไม่น้อยกว่า $_currentMileage';
+                                  final n = int.tryParse(v.trim());
+                                  if (n == null || n < 0) {
+                                    return 'กรอกเฉพาะตัวเลขจำนวนเต็ม';
+                                  }
+                                  if (n > 999999) {
+                                    return 'เลขไมล์สูงสุดไม่เกิน 999,999 กม.';
+                                  }
+                                  if (!isPersonalLicense &&
+                                      _isDoneDateToday &&
+                                      n < _currentMileage) {
+                                    return 'ต้องไม่น้อยกว่าไมล์ปัจจุบัน (${NumberFormat('#,###').format(_currentMileage)} กม.)';
                                   }
                                   return null;
                                 },
                               ),
                               const SizedBox(height: 16),
 
-                              // ค่าใช้จ่าย
-                              _buildLabel('ค่าใช้จ่ายจริง (บาท)'),
+                              // ค่าใช้จ่าย (แสดงราคาพยากรณ์เป็น Placeholder เว้นว่างใช้ค่าพยากรณ์ทันที หรือกรอก 0 ได้)
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: _buildLabel('ค่าใช้จ่ายรวม (บาท)'),
+                                  ),
+                                  if (!_isDoc)
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () => setState(
+                                        () => _showCostBreakdown =
+                                            !_showCostBreakdown,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        child: Text(
+                                          _showCostBreakdown
+                                              ? 'ซ่อนการแยกประเภทค่าใช้จ่าย'
+                                              : '+ แยกค่าอะไหล่ / ค่าแรงช่าง',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors.primary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                               TextFormField(
                                 controller: _costCtrl,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                       decimal: true,
                                     ),
-                                decoration: _inputDeco('0.00'),
-                                onChanged: (_) {
-                                  _userEditedCost = true;
+                                inputFormatters: AppInputFormatters.decimal(
+                                  maxWholeDigits: 6,
+                                  maxDecimalDigits: 2,
+                                ),
+                                decoration: _inputDeco(
+                                  InputHintHelper.predictedPricePlaceholder(
+                                    _predictedCost,
+                                  ),
+                                ),
+                                validator: (v) {
+                                  final trimmed = (v ?? '').trim();
+                                  if (trimmed.isEmpty) return null;
+                                  final parsed = double.tryParse(trimmed);
+                                  if (parsed == null || parsed < 0) {
+                                    return 'กรุณากรอกจำนวนเงินที่ถูกต้อง (กรอก 0 ได้)';
+                                  }
+                                  if (parsed > 500000) {
+                                    return 'จำนวนเงินสูงเกินความสมเหตุสมผล';
+                                  }
+                                  return null;
                                 },
                               ),
+                              if (!_isDoc && _showCostBreakdown) ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: Colors.grey.shade300,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'แยกประเภทค่าใช้จ่าย (คำนวณยอดรวมให้อัตโนมัติ)',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextFormField(
+                                              controller: _partsCostCtrl,
+                                              onChanged: (_) =>
+                                                  _recalculateBreakdownSum(),
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              inputFormatters:
+                                                  AppInputFormatters.decimal(
+                                                    maxWholeDigits: 6,
+                                                    maxDecimalDigits: 2,
+                                                  ),
+                                              decoration: _inputDeco(
+                                                'ค่าอะไหล่',
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: TextFormField(
+                                              controller: _laborCostCtrl,
+                                              onChanged: (_) =>
+                                                  _recalculateBreakdownSum(),
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              inputFormatters:
+                                                  AppInputFormatters.decimal(
+                                                    maxWholeDigits: 6,
+                                                    maxDecimalDigits: 2,
+                                                  ),
+                                              decoration: _inputDeco(
+                                                'ค่าแรงช่าง',
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: TextFormField(
+                                              controller: _inspectionCostCtrl,
+                                              onChanged: (_) =>
+                                                  _recalculateBreakdownSum(),
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              inputFormatters:
+                                                  AppInputFormatters.decimal(
+                                                    maxWholeDigits: 6,
+                                                    maxDecimalDigits: 2,
+                                                  ),
+                                              decoration: _inputDeco(
+                                                'ค่าตรวจเช็ค',
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 16),
 
                               // รายละเอียด / บันทึกเพิ่มเติม
@@ -1234,9 +1517,13 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                               TextFormField(
                                 controller: _noteCtrl,
                                 maxLines: 3,
+                                maxLength: 300,
                                 decoration: _inputDeco(
-                                  'เช่น เปลี่ยนร้านนอก, อาการก่อนซ่อม, รับประกัน...',
-                                ),
+                                  InputHintHelper.noteHintForType(
+                                    isDoc: _isDoc,
+                                    rawType: _activeActionTypeName,
+                                  ),
+                                ).copyWith(counterText: ''),
                               ),
                               const SizedBox(height: 20),
 
@@ -1355,11 +1642,49 @@ class _TickBottomSheetState extends State<TickBottomSheet>
                                   TextFormField(
                                     controller: _nextKmCtrl,
                                     keyboardType: TextInputType.number,
-                                    decoration: _inputDeco('เช่น 5000'),
+                                    inputFormatters:
+                                        AppInputFormatters.digitsOnly(
+                                          maxDigits: 6,
+                                        ),
+                                    decoration: _inputDeco(
+                                      InputHintHelper.nextKmHint(
+                                        baseKm:
+                                            int.tryParse(
+                                              _mileageCtrl.text.trim(),
+                                            ) ??
+                                            _currentMileage,
+                                        intervalKm: _useCustomPartSpec
+                                            ? _matchedPart?.intervalKm
+                                            : (_selectedOption?.intervalKm ??
+                                                  _matchedPart?.intervalKm),
+                                      ),
+                                    ),
                                     onChanged: (_) {
                                       if (!_suppressAutoListeners) {
                                         _userEditedNextKm = true;
                                       }
+                                    },
+                                    validator: (v) {
+                                      if (!_setNextRound ||
+                                          v == null ||
+                                          v.trim().isEmpty) {
+                                        return null;
+                                      }
+                                      final n = int.tryParse(v.trim());
+                                      final baseKm = math.max(
+                                        int.tryParse(
+                                              _mileageCtrl.text.trim(),
+                                            ) ??
+                                            0,
+                                        _currentMileage,
+                                      );
+                                      if (n == null || n <= baseKm) {
+                                        return 'ต้องมากกว่าเลขไมล์ปัจจุบัน (${NumberFormat('#,###').format(baseKm)} กม.)';
+                                      }
+                                      if (n > baseKm + 100000) {
+                                        return 'ระยะรอบถัดไปห่างเกินจริง';
+                                      }
+                                      return null;
                                     },
                                   ),
                                   const SizedBox(height: 14),

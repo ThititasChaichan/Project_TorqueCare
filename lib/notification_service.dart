@@ -18,6 +18,67 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   static const String _scheduledKeysPrefix = 'noti_scheduled_';
+  static const String _prefAlertLeadDays = 'alert_lead_days';
+  static const String _prefAlertLeadKm = 'alert_lead_km';
+  static const List<int> kLeadDayOptions = [3, 7, 14, 30];
+  static const List<int> kLeadKmOptions = [100, 300, 500, 1000];
+
+  /// โหลดค่าตั้งระยะเตือนล่วงหน้าของผู้ใช้ (วันก่อนครบกำหนด และ กม. ก่อนถึงระยะ)
+  Future<(int leadDays, int leadKm)> loadAlertPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    int? days = prefs.getInt(_prefAlertLeadDays);
+    int? km = prefs.getInt(_prefAlertLeadKm);
+
+    if (days == null || km == null) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        try {
+          final doc = await FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .get();
+          final d = doc.data();
+          final remoteDays = (d?['alertLeadDays'] as num?)?.toInt();
+          final remoteKm = (d?['alertLeadKm'] as num?)?.toInt();
+          if (remoteDays != null && remoteDays > 0) {
+            days ??= remoteDays;
+            await prefs.setInt(_prefAlertLeadDays, remoteDays);
+          }
+          if (remoteKm != null && remoteKm > 0) {
+            km ??= remoteKm;
+            await prefs.setInt(_prefAlertLeadKm, remoteKm);
+          }
+        } catch (_) {}
+      }
+    }
+
+    return (days ?? 7, km ?? 300);
+  }
+
+  /// บันทึกระยะการแจ้งเตือนล่วงหน้าที่ผู้ใช้กำหนดเองทั้งในเครื่องและบนบัญชีผู้ใช้
+  Future<void> saveAlertPreferences({
+    required int leadDays,
+    required int leadKm,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefAlertLeadDays, leadDays);
+    await prefs.setInt(_prefAlertLeadKm, leadKm);
+
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      try {
+        await FirebaseFirestore.instance.collection('users').doc(uid).set({
+          'alertLeadDays': leadDays,
+          'alertLeadKm': leadKm,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    }
+
+    await clearAllScheduledFlags();
+    await cancelAllNotifications();
+    await fetchAndScheduleNotifications(force: true);
+  }
 
   Future<void> init() async {
     tz.initializeTimeZones();
@@ -58,15 +119,20 @@ class NotificationService {
   }
 
   Future<void> clearScheduledKeys(String docId) async {
+    if (docId.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     for (final suffix in [
       'overdue',
+      '30',
+      '14',
       '7',
       '3',
       '0',
       'km_overdue',
       'km_300',
       'line_overdue',
+      'line_30',
+      'line_14',
       'line_7',
       'line_3',
       'line_0',
@@ -75,6 +141,96 @@ class NotificationService {
     ]) {
       await prefs.remove(_scheduleKey(docId, suffix));
     }
+    for (final idKey in [
+      '${docId}overdue',
+      '${docId}30',
+      '${docId}14',
+      '${docId}7',
+      '${docId}3',
+      '${docId}0',
+      '${docId}_km_overdue',
+      '${docId}_km_300',
+    ]) {
+      try {
+        await _plugin.cancel(id: idKey.hashCode.abs());
+      } catch (_) {}
+    }
+  }
+
+  /// ตั้งเวลาแจ้งเตือนล่วงหน้าสำหรับหน้ากิจกรรม / นัดหมาย (เตือนล่วงหน้า 1 วัน 09:00 น. และเช้าวันนัด 08:00 น.)
+  Future<void> scheduleEventReminder({
+    required String eventId,
+    required String title,
+    required DateTime eventDate,
+    String? motoLabel,
+    String? detail,
+  }) async {
+    if (eventId.isEmpty) return;
+    await cancelEventReminder(eventId);
+
+    final now = DateTime.now();
+    final vehiclePrefix = (motoLabel != null && motoLabel.trim().isNotEmpty)
+        ? '[$motoLabel] '
+        : '';
+    final cleanDetail = (detail ?? '').trim();
+    final bodyText = cleanDetail.isNotEmpty
+        ? '$vehiclePrefix$cleanDetail'
+        : '$vehiclePrefixนัดหมายวันที่ ${DateFormat('dd/MM/yyyy').format(eventDate)}';
+
+    final dayBefore9am = DateTime(
+      eventDate.year,
+      eventDate.month,
+      eventDate.day,
+      9,
+      0,
+    ).subtract(const Duration(days: 1));
+    if (dayBefore9am.isAfter(now)) {
+      await _plugin.zonedSchedule(
+        id: 'event_${eventId}_1d'.hashCode.abs(),
+        title: 'พรุ่งนี้มีนัดหมาย: $title',
+        body: bodyText,
+        scheduledDate: tz.TZDateTime.from(dayBefore9am, tz.local),
+        notificationDetails: _notifDetails,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        payload: 'event|$eventId|1d',
+      );
+    }
+
+    final sameDay8am = DateTime(
+      eventDate.year,
+      eventDate.month,
+      eventDate.day,
+      8,
+      0,
+    );
+    if (sameDay8am.isAfter(now)) {
+      await _plugin.zonedSchedule(
+        id: 'event_${eventId}_0d'.hashCode.abs(),
+        title: 'วันนี้มีกิจกรรม: $title',
+        body: bodyText,
+        scheduledDate: tz.TZDateTime.from(sameDay8am, tz.local),
+        notificationDetails: _notifDetails,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        payload: 'event|$eventId|0d',
+      );
+    }
+  }
+
+  Future<void> cancelEventReminder(String eventId) async {
+    if (eventId.isEmpty) return;
+    for (final idKey in ['event_${eventId}_1d', 'event_${eventId}_0d']) {
+      try {
+        await _plugin.cancel(id: idKey.hashCode.abs());
+      } catch (_) {}
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = '${_scheduledKeysPrefix}ev_${eventId}_';
+      final keys = prefs.getKeys().where((k) => k.startsWith(prefix)).toList();
+      for (final k in keys) {
+        await prefs.remove(k);
+      }
+    } catch (_) {}
   }
 
   Future<void> clearAllScheduledFlags() async {
@@ -170,6 +326,7 @@ class NotificationService {
     required String type,
     required int nextKm,
     required int currentKm,
+    int leadKm = 300,
     String? motoLabel,
   }) async {
     if (docId.isEmpty || nextKm <= 0) return;
@@ -190,7 +347,7 @@ class NotificationService {
         notificationDetails: _notifDetails,
       );
       await _markAsScheduled(key);
-    } else if (kmLeft <= 300) {
+    } else if (kmLeft <= leadKm) {
       final key = _scheduleKey(docId, 'km_300');
       if (await _isAlreadyScheduled(key)) return;
 
@@ -274,41 +431,13 @@ class NotificationService {
     List<Map<String, dynamic>> tempList = [];
     final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
 
-    final Map<String, List<String>> notificationStructure = {
-      'เอกสาร': [
-        'พ.ร.บ.',
-        'ภาษีประจำปี',
-        'ใบขับขี่',
-        'ตรวจสภาพรถ',
-        'ประกันภัย',
-      ],
-      'บริการ': [
-        'ถ่ายน้ำมันเครื่อง',
-        'เปลี่ยนยาง',
-        'เปลี่ยนผ้าเบรก',
-        'เช็คระยะ',
-        'น้ำมันเบรก',
-        'หัวเทียน',
-        'เปลี่ยนอะไหล่เครื่อง',
-        'ล้อ',
-        'โช้คอัพ',
-        'เกียร์',
-        'แบต',
-        'น้ำมันเครื่อง',
-        'ผ้าเบรก',
-        'แบตเตอรี่',
-      ],
-    };
-
     try {
       final motosQuery = await userRef.collection('motos').get();
-      final List<String> motoIds = [];
       final Map<String, String> motoLabelMap = {};
       final Map<String, int> motoDistanceMap = {};
 
       for (final doc in motosQuery.docs) {
         final d = doc.data();
-        motoIds.add(doc.id);
         final brand = (d['brand'] ?? '').toString().trim();
         final model = (d['model'] ?? '').toString().trim();
         final plate = (d['plate'] ?? '').toString().trim();
@@ -319,87 +448,24 @@ class NotificationService {
         motoDistanceMap[doc.id] = (d['distance'] as num?)?.toInt() ?? 0;
       }
 
-      List<Future<QuerySnapshot>> fetchTasks = [];
-      List<Map<String, String>> taskMetadatas = [];
+      final driverDocsFuture = ReminderHelper.fetchDriverLicenseReminders(
+        uid: uid,
+      );
+      final motoReminderFutures = motosQuery.docs.map(
+        (doc) => ReminderHelper.fetchMotoReminders(
+          uid: uid,
+          motoId: doc.id,
+          motoData: doc.data(),
+          motoLabel: motoLabelMap[doc.id] ?? '',
+        ),
+      );
 
-      for (var entry in notificationStructure.entries) {
-        final category = entry.key;
-        final types = entry.value;
+      final driverDocs = await driverDocsFuture;
+      final motoReminderLists = await Future.wait(motoReminderFutures);
 
-        for (String type in types) {
-          // ระดับผู้ใช้มีเฉพาะ "ใบขับขี่" เท่านั้น ตัด 18 คิวรีว่างเปล่าออกเพื่อความลื่นไหล
-          if (category == 'เอกสาร' && type == 'ใบขับขี่') {
-            fetchTasks.add(
-              userRef
-                  .collection('notifications')
-                  .doc(category)
-                  .collection(type)
-                  .get(),
-            );
-            taskMetadatas.add({
-              'category': category,
-              'type': type,
-              'motoId': '',
-            });
-          } else {
-            for (String motoId in motoIds) {
-              fetchTasks.add(
-                userRef
-                    .collection('motos')
-                    .doc(motoId)
-                    .collection('notifications')
-                    .doc(category)
-                    .collection(type)
-                    .get(),
-              );
-              taskMetadatas.add({
-                'category': category,
-                'type': type,
-                'motoId': motoId,
-              });
-            }
-          }
-        }
-      }
-
-      final List<QuerySnapshot> results = await Future.wait(fetchTasks);
-
-      for (int i = 0; i < results.length; i++) {
-        final querySnapshot = results[i];
-        final metadata = taskMetadatas[i];
-        final mId = metadata['motoId'] ?? '';
-
-        for (var doc in querySnapshot.docs) {
-          final data = doc.data() as Map<String, dynamic>;
-          data['docId'] = doc.id;
-          data['type'] = metadata['type'];
-          data['category'] = metadata['category'];
-          data['motoId'] = mId;
-          if (mId.isNotEmpty) {
-            data['motoLabel'] = motoLabelMap[mId] ?? '';
-            data['docPath'] =
-                'users/$uid/motos/$mId/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
-          } else {
-            data['docPath'] =
-                'users/$uid/notifications/${metadata['category']}/${metadata['type']}/${doc.id}';
-          }
-          tempList.add(data);
-        }
-      }
-
-      if (motoIds.isNotEmpty) {
-        final reminderLists = await Future.wait(
-          motoIds.map(
-            (mId) => ReminderHelper.fetchMotoReminders(
-              uid: uid,
-              motoId: mId,
-              motoLabel: motoLabelMap[mId] ?? '',
-            ),
-          ),
-        );
-        for (final list in reminderLists) {
-          tempList.addAll(list);
-        }
+      tempList.addAll(driverDocs);
+      for (final list in motoReminderLists) {
+        tempList.addAll(list);
       }
       tempList = ReminderHelper.deduplicateReminders(tempList);
 
@@ -412,10 +478,13 @@ class NotificationService {
         return tA.compareTo(tB);
       });
 
+      final (leadDays, leadKm) = await loadAlertPreferences();
       final DateTime now = DateTime.now();
       final DateTime today = DateTime(now.year, now.month, now.day);
 
       for (var data in tempList) {
+        if (data['is_enabled'] == false) continue;
+
         final String type = (data['type'] ?? '').toString();
         final String docId = (data['docId'] ?? '').toString();
         final String mId = (data['motoId'] ?? '').toString();
@@ -434,6 +503,7 @@ class NotificationService {
             type: type,
             nextKm: nextKm,
             currentKm: currentKm,
+            leadKm: leadKm,
             motoLabel: motoLabel,
           );
         }
@@ -462,9 +532,14 @@ class NotificationService {
         } else {
           final String body =
               'จะหมดอายุในวันที่ ${DateFormat('dd/MM/yyyy').format(expiryDate)} โปรดเตรียมตัวดำเนินการ';
-          final schedules = [
-            {'days': 7, 'label': '(อีก 7 วัน)', 'suffix': '7'},
-            {'days': 3, 'label': '(อีก 3 วัน)', 'suffix': '3'},
+          final schedules = <Map<String, dynamic>>[
+            {
+              'days': leadDays,
+              'label': '(อีก $leadDays วัน)',
+              'suffix': '$leadDays',
+            },
+            if (leadDays > 3)
+              {'days': 3, 'label': '(อีก 3 วัน)', 'suffix': '3'},
             {'days': 0, 'label': '(วันนี้!)', 'suffix': '0'},
           ];
 
@@ -492,6 +567,37 @@ class NotificationService {
               );
             }
           }
+        }
+      }
+
+      // 3) ซิงก์นัดหมายล่วงหน้าจากหน้ากิจกรรม (กรณีล็อกอินเครื่องใหม่หรือรีสตาร์ทแอป)
+      for (final motoDoc in motosQuery.docs) {
+        final mId = motoDoc.id;
+        final eventsSnap = await userRef
+            .collection('motos')
+            .doc(mId)
+            .collection('events')
+            .where('isUpcomingPlan', isEqualTo: true)
+            .get();
+        for (final evDoc in eventsSnap.docs) {
+          final ev = evDoc.data();
+          if (ev['notifyEnabled'] == false) continue;
+          final rawDate = (ev['date'] ?? '').toString().trim();
+          final parsed = DateTime.tryParse(rawDate);
+          if (parsed == null) continue;
+          final evDay = DateTime(parsed.year, parsed.month, parsed.day);
+          if (evDay.isBefore(today)) continue;
+
+          final syncKey = _scheduleKey('ev_${evDoc.id}', rawDate);
+          if (await _isAlreadyScheduled(syncKey)) continue;
+          await scheduleEventReminder(
+            eventId: evDoc.id,
+            title: (ev['title'] ?? 'นัดหมาย').toString(),
+            eventDate: evDay,
+            motoLabel: motoLabelMap[mId],
+            detail: ev['detail']?.toString(),
+          );
+          await _markAsScheduled(syncKey);
         }
       }
 
@@ -560,88 +666,20 @@ class NotificationService {
         motoIds.add(doc.id);
       }
 
-      final Map<String, List<String>> structure = {
-        'เอกสาร': [
-          'พ.ร.บ.',
-          'ภาษีประจำปี',
-          'ใบขับขี่',
-          'ตรวจสภาพรถ',
-          'ประกันภัย',
-        ],
-        'บริการ': [
-          'ถ่ายน้ำมันเครื่อง',
-          'เปลี่ยนยาง',
-          'เปลี่ยนผ้าเบรก',
-          'เช็คระยะ',
-          'น้ำมันเบรก',
-          'หัวเทียน',
-          'เปลี่ยนอะไหล่เครื่อง',
-          'ล้อ',
-          'โช้คอัพ',
-          'เกียร์',
-          'แบต',
-          'น้ำมันเครื่อง',
-          'ผ้าเบรก',
-          'แบตเตอรี่',
-        ],
-      };
-
-      final userRef = FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid);
-      List<Future<QuerySnapshot>> tasks = [];
-      List<Map<String, String>> metas = [];
-
-      for (var entry in structure.entries) {
-        final category = entry.key;
-        for (var type in entry.value) {
-          tasks.add(
-            userRef
-                .collection('notifications')
-                .doc(category)
-                .collection(type)
-                .get(),
-          );
-          metas.add({'category': category, 'type': type, 'motoId': ''});
-
-          for (var motoId in motoIds) {
-            tasks.add(
-              userRef
-                  .collection('motos')
-                  .doc(motoId)
-                  .collection('notifications')
-                  .doc(category)
-                  .collection(type)
-                  .get(),
-            );
-            metas.add({'category': category, 'type': type, 'motoId': motoId});
-          }
-        }
-      }
-
-      final results = await Future.wait(tasks);
       List<Map<String, dynamic>> combinedDocs = [];
-      for (int i = 0; i < results.length; i++) {
-        final snapshot = results[i];
-        final meta = metas[i];
-        for (var doc in snapshot.docs) {
-          final data = Map<String, dynamic>.from(
-            doc.data() as Map<String, dynamic>,
-          );
-          data['type'] = meta['type'];
-          data['category'] = meta['category'];
-          data['motoId'] = meta['motoId'] ?? '';
-          combinedDocs.add(data);
-        }
-      }
+      final driverDocs = await ReminderHelper.fetchDriverLicenseReminders(
+        uid: user.uid,
+      );
+      combinedDocs.addAll(driverDocs);
 
-      if (motoIds.isNotEmpty) {
+      if (motosSnapshot.docs.isNotEmpty) {
         final reminderLists = await Future.wait(
-          motoIds.map(
-            (mId) => ReminderHelper.fetchMotoReminders(
+          motosSnapshot.docs.map(
+            (doc) => ReminderHelper.fetchMotoReminders(
               uid: user.uid,
-              motoId: mId,
-              motoLabel: motoLabelMap[mId] ?? '',
+              motoId: doc.id,
+              motoData: doc.data(),
+              motoLabel: motoLabelMap[doc.id] ?? '',
             ),
           ),
         );
@@ -651,11 +689,15 @@ class NotificationService {
       }
       combinedDocs = ReminderHelper.deduplicateReminders(combinedDocs);
 
+      final (leadDays, leadKm) = await loadAlertPreferences();
+      final int effectiveLineKmWindow = leadKm > 500 ? leadKm : 500;
       final DateTime now = DateTime.now();
       final DateTime today = DateTime(now.year, now.month, now.day);
       final List<Map<String, dynamic>> expiringItems = [];
 
       for (final data in combinedDocs) {
+        if (data['is_enabled'] == false) continue;
+
         final motoId = (data['motoId'] ?? '').toString();
         final motoLabel = motoId.isNotEmpty ? (motoLabelMap[motoId] ?? '') : '';
 
@@ -682,8 +724,9 @@ class NotificationService {
             : null;
 
         final bool dateMatched =
-            diffDays != null && diffDays <= 7 && diffDays >= -7;
-        final bool kmMatched = kmLeft != null && kmLeft <= 500;
+            diffDays != null && diffDays <= leadDays && diffDays >= -7;
+        final bool kmMatched =
+            kmLeft != null && kmLeft <= effectiveLineKmWindow;
 
         if (!dateMatched && !kmMatched) continue;
 

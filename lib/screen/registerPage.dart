@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../theme/app_theme.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -44,9 +45,7 @@ class _RegisterPageState extends State<RegisterPage> {
           });
 
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('สมัครสมาชิกสำเร็จ')));
+        showAppToast(context, 'สมัครสมาชิกสำเร็จ');
         Navigator.pop(context);
       }
     } on FirebaseAuthException catch (e) {
@@ -59,15 +58,11 @@ class _RegisterPageState extends State<RegisterPage> {
         msg = 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร';
       }
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        showAppToast(context, msg, isError: true);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+        showAppToast(context, 'เกิดข้อผิดพลาด: $e', isError: true);
       }
     } finally {
       if (mounted) {
@@ -132,11 +127,7 @@ class _RegisterPageState extends State<RegisterPage> {
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
-              colors: [
-                Color(0xFF0B3D24),
-                Color(0xFF157347),
-                Color(0xFF1E9E48),
-              ],
+              colors: [Color(0xFF0B3D24), Color(0xFF157347), Color(0xFF1E9E48)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),

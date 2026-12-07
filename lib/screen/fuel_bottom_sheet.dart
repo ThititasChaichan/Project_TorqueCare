@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../input_hint_helper.dart';
 import '../moto_provider.dart';
+import '../motorcycle_catalog_model.dart';
 import '../notification_service.dart';
 import '../thai_oil_price_service.dart';
 import '../theme/app_theme.dart';
@@ -72,7 +73,48 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
   DateTime _doneDate = DateTime.now();
   bool _isSaving = false;
   bool _isDone = false;
-  bool _suppressCalc = false;
+
+  double? get _liveStationPrice =>
+      _oilSnapshot?.priceFor(_selectedStation, _selectedFuelType);
+
+  double? get _effectivePricePerLiter {
+    final typed = double.tryParse(_pricePerLiterCtrl.text.trim());
+    if (typed != null && typed >= 0) return typed;
+    final typedCost = double.tryParse(_costCtrl.text.trim());
+    final typedLiters = double.tryParse(_litersCtrl.text.trim());
+    if (typedCost != null &&
+        typedCost > 0 &&
+        typedLiters != null &&
+        typedLiters > 0) {
+      return typedCost / typedLiters;
+    }
+    return _liveStationPrice;
+  }
+
+  double? get _predictedFuelCost {
+    final typedLiters = double.tryParse(_litersCtrl.text.trim());
+    final ppl =
+        _liveStationPrice ?? double.tryParse(_pricePerLiterCtrl.text.trim());
+    if (typedLiters != null && typedLiters > 0 && ppl != null && ppl > 0) {
+      return typedLiters * ppl;
+    }
+    return null;
+  }
+
+  double? get _predictedLiters {
+    final cost = double.tryParse(_costCtrl.text.trim()) ?? _predictedFuelCost;
+    final ppl = _effectivePricePerLiter;
+    if (cost != null && cost > 0 && ppl != null && ppl > 0) {
+      return cost / ppl;
+    }
+    return null;
+  }
+
+  double? get _effectiveLiters {
+    final typed = double.tryParse(_litersCtrl.text.trim());
+    if (typed != null && typed > 0) return typed;
+    return _predictedLiters;
+  }
 
   final TextEditingController _costCtrl = TextEditingController();
   final TextEditingController _mileageCtrl = TextEditingController();
@@ -90,12 +132,10 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
       _mileageCtrl.text = widget.currentMileage.toString();
     }
 
-    _costCtrl.addListener(_onCostOrPriceChanged);
-    _pricePerLiterCtrl.addListener(_onCostOrPriceChanged);
-    _litersCtrl.addListener(_onLitersChanged);
-    _mileageCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
+    _costCtrl.addListener(_refreshFormPreview);
+    _pricePerLiterCtrl.addListener(_refreshFormPreview);
+    _litersCtrl.addListener(_refreshFormPreview);
+    _mileageCtrl.addListener(_refreshFormPreview);
 
     _doneController = AnimationController(
       vsync: this,
@@ -108,17 +148,39 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
     _initRealtimeFuelPrices();
   }
 
+  List<String> _availableFuelsForMoto(MotoProvider motoProvider) {
+    final fromSpec =
+        motoProvider.selectedMotoProfile?.specs?.thaiSupportedFuels ?? const [];
+    if (fromSpec.isNotEmpty) return fromSpec;
+    return kThaiFuelTypes;
+  }
+
   Future<void> _initRealtimeFuelPrices({bool forceRefresh = false}) async {
     if (mounted) {
       setState(() => _isLoadingOilPrices = true);
     }
 
+    final motoProvider = context.read<MotoProvider>();
+    final supported = _availableFuelsForMoto(motoProvider);
+    final primaryMotoFuel = motoProvider.selectedMoto?['fuelType']?.toString();
+
     final (savedStation, savedFuel) =
         await ThaiOilPriceService.loadUserPreferences();
     if (!forceRefresh && mounted) {
       _selectedStation = savedStation;
-      if (savedFuel != null && kThaiFuelTypes.contains(savedFuel)) {
+      if (primaryMotoFuel != null && primaryMotoFuel.trim().isNotEmpty) {
+        final normalized = MotoSpecs.normalizeLegacyFuelSelection(
+          primaryMotoFuel,
+          supported,
+        );
+        if (normalized != null && supported.contains(normalized)) {
+          _selectedFuelType = normalized;
+        }
+      } else if (savedFuel != null && supported.contains(savedFuel)) {
         _selectedFuelType = savedFuel;
+      } else if (supported.isNotEmpty &&
+          !supported.contains(_selectedFuelType)) {
+        _selectedFuelType = supported.first;
       }
     }
 
@@ -134,21 +196,12 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
     _applyLivePriceToField();
   }
 
-  /// นำราคาน้ำมัน Real-time ของปั๊มและชนิดที่เลือกมาเติมลงช่องราคา/ลิตร และคำนวณลิตรทันที
+  /// อัปเดตราคาพยากรณ์ใน Placeholder ทันทีโดยไม่กรอกตัวเลขทับช่อง Input ของผู้ใช้
   void _applyLivePriceToField() {
-    final livePrice = _oilSnapshot?.priceFor(
-      _selectedStation,
-      _selectedFuelType,
-    );
-    if (livePrice == null || livePrice <= 0) return;
+    if (mounted) setState(() {});
+  }
 
-    _suppressCalc = true;
-    _pricePerLiterCtrl.text = livePrice.toStringAsFixed(2);
-    final cost = double.tryParse(_costCtrl.text.trim());
-    if (cost != null && cost > 0) {
-      _litersCtrl.text = (cost / livePrice).toStringAsFixed(2);
-    }
-    _suppressCalc = false;
+  void _refreshFormPreview() {
     if (mounted) setState(() {});
   }
 
@@ -163,53 +216,25 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
     super.dispose();
   }
 
-  /// เมื่อกรอกยอดเงินหรือราคาต่อลิตร -> คำนวณจำนวนลิตรให้อัตโนมัติ
-  void _onCostOrPriceChanged() {
-    if (_suppressCalc) return;
-    final cost = double.tryParse(_costCtrl.text.trim());
-    final ppl = double.tryParse(_pricePerLiterCtrl.text.trim());
-    if (cost != null && cost > 0 && ppl != null && ppl > 0) {
-      _suppressCalc = true;
-      final liters = cost / ppl;
-      _litersCtrl.text = liters.toStringAsFixed(2);
-      _suppressCalc = false;
-      if (mounted) setState(() {});
-    } else if (mounted) {
-      setState(() {});
-    }
-  }
-
-  /// เมื่อกรอกจำนวนลิตรจากหน้าตู้ปั๊มและมียอดเงินอยู่แล้ว -> คำนวณราคาต่อลิตรให้
-  void _onLitersChanged() {
-    if (_suppressCalc) return;
-    final cost = double.tryParse(_costCtrl.text.trim());
-    final liters = double.tryParse(_litersCtrl.text.trim());
-    if (cost != null && cost > 0 && liters != null && liters > 0) {
-      _suppressCalc = true;
-      final ppl = cost / liters;
-      _pricePerLiterCtrl.text = ppl.toStringAsFixed(2);
-      _suppressCalc = false;
-      if (mounted) setState(() {});
-    }
-  }
-
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final safeInitial = _doneDate.isAfter(today) ? today : _doneDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _doneDate,
-      firstDate: DateTime(now.year - 5),
-      lastDate: now,
+      initialDate: safeInitial,
+      firstDate: DateTime(now.year - 5, 1, 1),
+      lastDate: today,
     );
     if (picked != null && mounted) {
+      final isToday =
+          picked.year == now.year &&
+          picked.month == now.month &&
+          picked.day == now.day;
       setState(() {
-        _doneDate = DateTime(
-          picked.year,
-          picked.month,
-          picked.day,
-          now.hour,
-          now.minute,
-        );
+        _doneDate = isToday
+            ? now
+            : DateTime(picked.year, picked.month, picked.day, 12, 0);
       });
     }
   }
@@ -236,19 +261,46 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
   Future<void> _saveFuelLog() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final double cost = double.tryParse(_costCtrl.text.trim()) ?? 0.0;
+    final String rawCost = _costCtrl.text.trim();
+    final double cost = rawCost.isNotEmpty
+        ? (double.tryParse(rawCost) ?? 0.0)
+        : (_predictedFuelCost ?? 0.0);
     final int newMileage =
         int.tryParse(_mileageCtrl.text.trim()) ?? widget.currentMileage;
-    final double? liters = double.tryParse(_litersCtrl.text.trim());
-    final double? pricePerLiter = double.tryParse(
-      _pricePerLiterCtrl.text.trim(),
-    );
+    final double? liters = _effectiveLiters;
+    final double? pricePerLiter = _effectivePricePerLiter;
 
-    if (newMileage < widget.currentMileage) {
+    final now = DateTime.now();
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    if (_doneDate.isAfter(todayEnd)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('ไม่สามารถบันทึกประวัติเติมน้ำมันล่วงหน้าได้'),
+        ),
+      );
+      return;
+    }
+
+    final bool isToday =
+        _doneDate.year == now.year &&
+        _doneDate.month == now.month &&
+        _doneDate.day == now.day;
+    if (isToday && newMileage < widget.currentMileage) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'เลขไมล์ต้องไม่น้อยกว่าไมล์ปัจจุบัน (${NumberFormat('#,###').format(widget.currentMileage)} กม.)',
+            'เติมน้ำมันวันนี้ เลขไมล์ต้องไม่น้อยกว่าไมล์ปัจจุบัน (${NumberFormat('#,###').format(widget.currentMileage)} กม.)',
+          ),
+        ),
+      );
+      return;
+    }
+    if (widget.currentMileage > 0 &&
+        newMileage - widget.currentMileage > 5000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'ระยะทางเพิ่มขึ้นเกิน 5,000 กม. ในรอบเดียว กรุณาตรวจสอบเลขไมล์',
           ),
         ),
       );
@@ -360,9 +412,7 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('บันทึกไม่สำเร็จ: $e')));
+      showAppToast(context, 'บันทึกไม่สำเร็จ: $e', isError: true);
     }
   }
 
@@ -377,7 +427,10 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
             enteredKm > widget.currentMileage)
         ? (enteredKm - widget.currentMileage)
         : null;
-    final double? parsedLiters = double.tryParse(_litersCtrl.text.trim());
+    final double? parsedLiters = _effectiveLiters;
+    final double? livePpl = _effectivePricePerLiter;
+    final double? predCost = _predictedFuelCost;
+    final double? predLiters = _predictedLiters;
     final double? instantKmPerL =
         (deltaKm != null &&
             deltaKm >= 10 &&
@@ -675,96 +728,124 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       ),
                       const SizedBox(height: 12),
 
-                      // 1. เลือกชนิดน้ำมัน พร้อมป้ายราคา Real-time ของปั๊มที่เลือก
-                      Text(
-                        'ชนิดน้ำมันเชื้อเพลิง',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: kThaiFuelTypes.map((fuel) {
-                          final selected = _selectedFuelType == fuel;
-                          final liveP = _oilSnapshot?.priceFor(
-                            _selectedStation,
-                            fuel,
+                      // 1. เลือกชนิดน้ำมัน (แสดงเฉพาะเชื้อเพลิงที่รถคันนี้รองรับจริง)
+                      Builder(
+                        builder: (context) {
+                          final motoProvider = context.watch<MotoProvider>();
+                          final availableFuels = _availableFuelsForMoto(
+                            motoProvider,
                           );
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              setState(() => _selectedFuelType = fuel);
-                              _applyLivePriceToField();
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? kFuelAccentColor
-                                    : Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: selected
-                                      ? kFuelAccentColor
-                                      : Colors.grey.shade300,
+                          final primaryFuel =
+                              MotoSpecs.normalizeLegacyFuelSelection(
+                                motoProvider.selectedMoto?['fuelType']
+                                    ?.toString(),
+                                availableFuels,
+                              );
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'ชนิดน้ำมันเชื้อเพลิง (รองรับเฉพาะรุ่นรถของคุณ)',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.textPrimary,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
+                              const SizedBox(height: 7),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: availableFuels.map((fuel) {
+                                  final selected = _selectedFuelType == fuel;
+                                  final isPrimary = primaryFuel == fuel;
+                                  final liveP = _oilSnapshot?.priceFor(
+                                    _selectedStation,
                                     fuel,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: selected
-                                          ? FontWeight.bold
-                                          : FontWeight.w500,
-                                      color: selected
-                                          ? Colors.white
-                                          : colors.textPrimary,
-                                    ),
-                                  ),
-                                  if (liveP != null) ...[
-                                    const SizedBox(width: 5),
-                                    Container(
+                                  );
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () {
+                                      setState(() => _selectedFuelType = fuel);
+                                      _applyLivePriceToField();
+                                    },
+                                    child: Container(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1.5,
+                                        horizontal: 10,
+                                        vertical: 7,
                                       ),
                                       decoration: BoxDecoration(
                                         color: selected
-                                            ? Colors.white.withValues(
-                                                alpha: 0.22,
-                                              )
-                                            : kFuelAccentColor.withValues(
-                                                alpha: 0.1,
-                                              ),
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        liveP.toStringAsFixed(2),
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.bold,
+                                            ? kFuelAccentColor
+                                            : Colors.grey.shade100,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
                                           color: selected
-                                              ? Colors.white
-                                              : kFuelAccentColor,
+                                              ? kFuelAccentColor
+                                              : (isPrimary
+                                                    ? kFuelAccentColor
+                                                          .withValues(
+                                                            alpha: 0.45,
+                                                          )
+                                                    : Colors.grey.shade300),
                                         ),
                                       ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            isPrimary ? '$fuel (หลัก)' : fuel,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: selected
+                                                  ? FontWeight.bold
+                                                  : FontWeight.w500,
+                                              color: selected
+                                                  ? Colors.white
+                                                  : colors.textPrimary,
+                                            ),
+                                          ),
+                                          if (liveP != null) ...[
+                                            const SizedBox(width: 5),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 5,
+                                                    vertical: 1.5,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: selected
+                                                    ? Colors.white.withValues(
+                                                        alpha: 0.22,
+                                                      )
+                                                    : kFuelAccentColor
+                                                          .withValues(
+                                                            alpha: 0.1,
+                                                          ),
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                liveP.toStringAsFixed(2),
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: selected
+                                                      ? Colors.white
+                                                      : kFuelAccentColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                  ],
-                                ],
+                                  );
+                                }).toList(),
                               ),
-                            ),
+                            ],
                           );
-                        }).toList(),
+                        },
                       ),
 
                       if (tomorrowDiff != null && tomorrowDiff != 0) ...[
@@ -877,26 +958,35 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*\.?\d{0,2}'),
-                          ),
-                        ],
+                        inputFormatters: AppInputFormatters.decimal(
+                          maxWholeDigits: 4,
+                          maxDecimalDigits: 2,
+                        ),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                           color: colors.textPrimary,
                         ),
                         decoration: _inputDeco(
-                          hint: 'เช่น 100',
+                          hint: predCost != null
+                              ? 'เช่น ${predCost.toStringAsFixed(0)}'
+                              : 'เช่น 100',
                           prefixIcon: Icons.payments_outlined,
                           suffixText: 'บาท',
                           colors: colors,
                         ),
                         validator: (val) {
-                          final v = double.tryParse((val ?? '').trim());
-                          if (v == null || v <= 0) {
-                            return 'กรุณากรอกจำนวนเงินที่เติม';
+                          final trimmed = (val ?? '').trim();
+                          if (trimmed.isEmpty) {
+                            if (_predictedFuelCost != null) return null;
+                            return 'กรุณากรอกจำนวนเงินที่เติม (หรือกรอก 0)';
+                          }
+                          final v = double.tryParse(trimmed);
+                          if (v == null || v < 0) {
+                            return 'กรุณากรอกจำนวนเงินที่ถูกต้อง';
+                          }
+                          if (v > 3000) {
+                            return 'ยอดเงินเติมมอเตอร์ไซค์ไม่ควรเกิน 3,000 บาท';
                           }
                           return null;
                         },
@@ -932,12 +1022,10 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                 ),
                                 onPressed: () {
                                   _costCtrl.text = amt.toString();
-                                  _costCtrl.selection =
-                                      TextSelection.fromPosition(
-                                        TextPosition(
-                                          offset: _costCtrl.text.length,
-                                        ),
-                                      );
+                                  _costCtrl
+                                      .selection = TextSelection.fromPosition(
+                                    TextPosition(offset: _costCtrl.text.length),
+                                  );
                                 },
                               ),
                             );
@@ -976,11 +1064,13 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                       TextFormField(
                         controller: _mileageCtrl,
                         keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
+                        inputFormatters: AppInputFormatters.digitsOnly(
+                          maxDigits: 6,
+                        ),
                         decoration: _inputDeco(
-                          hint: 'กรอกเลขไมล์บนหน้าปัดรถ',
+                          hint: widget.currentMileage > 0
+                              ? 'เช่น ${NumberFormat('#,###').format(widget.currentMileage + 120)}'
+                              : 'เช่น 12500',
                           prefixIcon: Icons.speed_rounded,
                           suffixText: 'กม.',
                           colors: colors,
@@ -988,7 +1078,10 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                         validator: (val) {
                           final v = int.tryParse((val ?? '').trim());
                           if (v == null || v < 0) {
-                            return 'กรุณากรอกเลขไมล์ปัจจุบัน';
+                            return 'กรุณากรอกเลขไมล์เป็นตัวเลขจำนวนเต็ม';
+                          }
+                          if (v > 999999) {
+                            return 'เลขไมล์สูงสุดไม่เกิน 999,999 กม.';
                           }
                           return null;
                         },
@@ -1014,17 +1107,27 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                   const TextInputType.numberWithOptions(
                                     decimal: true,
                                   ),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'^\d*\.?\d{0,2}'),
-                                ),
-                              ],
+                              inputFormatters: AppInputFormatters.decimal(
+                                maxWholeDigits: 2,
+                                maxDecimalDigits: 2,
+                              ),
                               decoration: _inputDeco(
-                                hint: 'คำนวณลิตรให้',
+                                hint: predLiters != null
+                                    ? '~${predLiters.toStringAsFixed(2)}'
+                                    : 'เช่น 2.80',
                                 prefixIcon: Icons.water_drop_outlined,
                                 suffixText: 'ลิตร',
                                 colors: colors,
                               ),
+                              validator: (val) {
+                                final t = (val ?? '').trim();
+                                if (t.isEmpty) return null;
+                                final v = double.tryParse(t);
+                                if (v == null || v <= 0 || v > 50) {
+                                  return 'ไม่เกิน 50 ลิตร';
+                                }
+                                return null;
+                              },
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -1035,17 +1138,27 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                                   const TextInputType.numberWithOptions(
                                     decimal: true,
                                   ),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'^\d*\.?\d{0,2}'),
-                                ),
-                              ],
+                              inputFormatters: AppInputFormatters.decimal(
+                                maxWholeDigits: 3,
+                                maxDecimalDigits: 2,
+                              ),
                               decoration: _inputDeco(
-                                hint: 'ราคา/ลิตร',
+                                hint: livePpl != null
+                                    ? 'เช่น ${livePpl.toStringAsFixed(2)}'
+                                    : 'เช่น 35.85',
                                 prefixIcon: Icons.sell_outlined,
                                 suffixText: '฿/L',
                                 colors: colors,
                               ),
+                              validator: (val) {
+                                final t = (val ?? '').trim();
+                                if (t.isEmpty) return null;
+                                final v = double.tryParse(t);
+                                if (v == null || v < 0 || v > 150) {
+                                  return 'ราคา 0–150 ฿';
+                                }
+                                return null;
+                              },
                             ),
                           ),
                         ],
@@ -1130,8 +1243,11 @@ class _FuelBottomSheetState extends State<FuelBottomSheet>
                           );
                           final Widget noteField = TextFormField(
                             controller: _noteCtrl,
+                            inputFormatters: AppInputFormatters.singleLine(
+                              maxLength: 120,
+                            ),
                             decoration: _inputDeco(
-                              hint: 'หมายเหตุเพิ่มเติม (ถ้ามี)',
+                              hint: 'เช่น เติมปั๊มหน้าบ้าน, เติมก่อนออกทริป',
                               prefixIcon: Icons.notes_rounded,
                               colors: colors,
                             ),

@@ -139,12 +139,16 @@ class TestNotiButton extends StatelessWidget {
     return ElevatedButton.icon(
       onPressed: () => _handleTestNoti(context),
       icon: const Icon(Icons.notifications_active_outlined),
-      label: const Text('ทดสอบส่งการ์ดแจ้งเตือนผ่าน LINE'),
+      label: const Text(
+        'ทดสอบส่งการ์ดแจ้งเตือนผ่าน LINE',
+        style: TextStyle(fontWeight: FontWeight.bold),
+      ),
       style: ElevatedButton.styleFrom(
         backgroundColor: const Color(0xFF06C755),
         foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }

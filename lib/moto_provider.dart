@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'bigbike_catalog_data.dart';
 import 'motorcycle_catalog_model.dart';
 
 class MotoProvider extends ChangeNotifier {
@@ -38,6 +41,17 @@ class MotoProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// ล้างข้อมูลรถในหน่วยความจำเมื่อออกจากระบบหรือสลับบัญชี เพื่อป้องกันข้อมูลข้ามบัญชี
+  void resetSession() {
+    _motoList = [];
+    selectedMoto = null;
+    _selectedMotoProfile = null;
+    _isLoadingProfile = false;
+    userId = null;
+    _lastIndex = 0;
+    notifyListeners();
+  }
+
   String _cacheKey(String brand, String model, String year) =>
       '${brand.trim()}|${model.trim()}|${year.trim()}';
 
@@ -70,11 +84,33 @@ class MotoProvider extends ChangeNotifier {
           .doc(y)
           .get();
 
-      final profile = MotoMaintenanceProfile.fromYearDoc(snap.data());
-      _profileCache[key] = profile;
-      return profile;
+      if (snap.exists && snap.data() != null) {
+        final profile = MotoMaintenanceProfile.fromYearDoc(snap.data());
+        _profileCache[key] = profile;
+        return profile;
+      }
+
+      final builtIn = BuiltInBigBikeCatalog.findProfile(
+        brand: b,
+        model: m,
+        year: y,
+      );
+      if (builtIn != null) {
+        _profileCache[key] = builtIn;
+        return builtIn;
+      }
+
+      const empty = MotoMaintenanceProfile(specs: null, parts: []);
+      _profileCache[key] = empty;
+      return empty;
     } catch (e) {
       debugPrint('Error fetching MotoMaintenanceProfile ($key): $e');
+      final builtIn = BuiltInBigBikeCatalog.findProfile(
+        brand: b,
+        model: m,
+        year: y,
+      );
+      if (builtIn != null) return builtIn;
       return const MotoMaintenanceProfile(specs: null, parts: []);
     }
   }
@@ -132,10 +168,30 @@ class MotoProvider extends ChangeNotifier {
     setMoto(moto);
   }
 
-  // โหลดข้อมูลรถจาก Firestore
-  Future<void> loadMotosFromFirestore({String? uid}) async {
-    final effectiveUid = uid ?? userId;
+  static String _lastMotoPrefKey(String uid) => 'last_selected_moto_id_$uid';
+
+  Future<void> _persistSelectedMotoId(String? motoId, {String? uid}) async {
+    final effectiveUid =
+        uid ?? userId ?? FirebaseAuth.instance.currentUser?.uid;
     if (effectiveUid == null || effectiveUid.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _lastMotoPrefKey(effectiveUid);
+      if (motoId == null || motoId.isEmpty) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, motoId);
+      }
+    } catch (_) {}
+  }
+
+  // โหลดข้อมูลรถจาก Firestore พร้อมกู้คืนรถคันที่เลือกล่าสุดให้อัตโนมัติ
+  Future<void> loadMotosFromFirestore({String? uid}) async {
+    final effectiveUid =
+        uid ?? userId ?? FirebaseAuth.instance.currentUser?.uid;
+    if (effectiveUid == null || effectiveUid.isEmpty) return;
+    userId = effectiveUid;
+
     final snapshot = await FirebaseFirestore.instance
         .collection('users')
         .doc(effectiveUid)
@@ -145,9 +201,16 @@ class MotoProvider extends ChangeNotifier {
         .map((doc) => {...doc.data(), 'id': doc.id})
         .toList();
 
-    if (selectedMoto != null) {
-      final selId = selectedMoto!['id'];
-      final idx = _motoList.indexWhere((m) => m['id'] == selId);
+    String? preferredId = selectedMoto?['id']?.toString();
+    if (preferredId == null || preferredId.isEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        preferredId = prefs.getString(_lastMotoPrefKey(effectiveUid));
+      } catch (_) {}
+    }
+
+    if (preferredId != null && preferredId.isNotEmpty) {
+      final idx = _motoList.indexWhere((m) => m['id'] == preferredId);
       if (idx != -1) {
         selectedMoto = Map<String, dynamic>.from(_motoList[idx]);
       } else {
@@ -155,8 +218,17 @@ class MotoProvider extends ChangeNotifier {
             ? Map<String, dynamic>.from(_motoList.first)
             : null;
       }
-    } else if (_motoList.isNotEmpty) {
-      selectedMoto = Map<String, dynamic>.from(_motoList.first);
+    } else {
+      selectedMoto = _motoList.isNotEmpty
+          ? Map<String, dynamic>.from(_motoList.first)
+          : null;
+    }
+
+    if (selectedMoto != null) {
+      _persistSelectedMotoId(
+        selectedMoto!['id']?.toString(),
+        uid: effectiveUid,
+      );
     }
 
     notifyListeners();
@@ -168,6 +240,7 @@ class MotoProvider extends ChangeNotifier {
       selectedMoto = null;
       _selectedMotoProfile = null;
       _isLoadingProfile = false;
+      _persistSelectedMotoId(null);
       notifyListeners();
       return;
     }
@@ -188,6 +261,7 @@ class MotoProvider extends ChangeNotifier {
 
     final id = copied['id'];
     if (id != null) {
+      _persistSelectedMotoId(id.toString());
       final idx = _motoList.indexWhere((m) => m['id'] == id);
       if (idx != -1) {
         _motoList[idx] = copied;
@@ -220,23 +294,40 @@ class MotoProvider extends ChangeNotifier {
   }
 
   /// อัปเดตเลขไมล์ของรถคันที่เลือกแบบทันทีในหน่วยความจำ เพื่อให้ AppBar และหน้าแรกแสดงเลขไมล์ใหม่ทันที
-  void updateSelectedMotoDistance(int newDistance, {String? motoId}) {
+  void updateSelectedMotoDistance(
+    int newDistance, {
+    String? motoId,
+    Timestamp? loggedAt,
+  }) {
+    Map<String, dynamic> applyUpdate(Map<String, dynamic> src) {
+      final existingLogs = src['mileageLogs'] is List
+          ? List<dynamic>.from(src['mileageLogs'] as List)
+          : <dynamic>[];
+      if (loggedAt != null) {
+        existingLogs.add({
+          'km': newDistance,
+          'at': loggedAt,
+          'label': 'อัปเดตเลขไมล์',
+        });
+      }
+      return {
+        ...src,
+        'distance': newDistance,
+        if (loggedAt != null) 'updatedAt': loggedAt,
+        if (loggedAt != null) 'mileageLogs': existingLogs,
+      };
+    }
+
     if (selectedMoto != null) {
       final selId = selectedMoto!['id']?.toString();
       if (motoId == null || motoId.isEmpty || selId == motoId) {
-        selectedMoto = {
-          ...selectedMoto!,
-          'distance': newDistance,
-        };
+        selectedMoto = applyUpdate(selectedMoto!);
       }
     }
     if (motoId != null && motoId.isNotEmpty) {
       final idx = _motoList.indexWhere((m) => m['id'] == motoId);
       if (idx != -1) {
-        _motoList[idx] = {
-          ..._motoList[idx],
-          'distance': newDistance,
-        };
+        _motoList[idx] = applyUpdate(_motoList[idx]);
       }
     }
     _dataVersion++;
