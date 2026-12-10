@@ -176,8 +176,9 @@ class _ReportExportSheetState extends State<_ReportExportSheet> {
   double _extractCost(Map<String, dynamic> item) {
     final dynamic c = item['cost'] ?? item['price'];
     if (c is num) return c.toDouble();
-    if (c is String)
+    if (c is String) {
       return double.tryParse(c.replaceAll(',', '').trim()) ?? 0.0;
+    }
     return 0.0;
   }
 
