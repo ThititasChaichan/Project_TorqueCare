@@ -36,6 +36,7 @@ class _AddMotoPageState extends State<AddMotoPage> {
   bool _loadingProfile = false;
   bool _autoSetupReminders = true;
   bool _saving = false;
+  int _formVersion = 0;
 
   final distanceCtrl = TextEditingController();
   final plateCtrl = TextEditingController();
@@ -63,26 +64,30 @@ class _AddMotoPageState extends State<AddMotoPage> {
   }
 
   Future<void> _loadModels(String brandId) async {
-    final snap = await FirebaseFirestore.instance
-        .collection('motodata')
-        .doc(brandId)
-        .collection('models')
-        .get();
-    final set = <String>{
-      ...snap.docs.map((d) => d.id),
-      ...BuiltInBigBikeCatalog.modelsForBrand(brandId),
-    };
-    final list = set.toList()..sort();
-    if (!mounted) return;
+    final version = ++_formVersion;
     setState(() {
-      models = list;
+      models = [];
       model = null;
       years = [];
       year = null;
       variant = null;
       fuelType = null;
       _profile = null;
+      _loadingProfile = false;
     });
+
+    final snap = await FirebaseFirestore.instance
+        .collection('motodata')
+        .doc(brandId)
+        .collection('models')
+        .get();
+    if (!mounted || version != _formVersion) return;
+
+    final list = <String>{
+      ...snap.docs.map((d) => d.id),
+      ...BuiltInBigBikeCatalog.modelsForBrand(brandId),
+    }.toList()..sort();
+    setState(() => models = list);
   }
 
   Future<void> _loadYears(String brandId, String modelId) async {
